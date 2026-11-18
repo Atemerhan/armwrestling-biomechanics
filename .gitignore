@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+.armstudio/
+jobs/
+backend/data/
+backend/models/
+*.armproject
+.DS_Store

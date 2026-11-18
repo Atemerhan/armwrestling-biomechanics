@@ -1,0 +1,42 @@
+{
+  "video": "bout.mp4",
+  "ptsOffset": 0.033,
+  "frames": [
+    {
+      "frame": 0,
+      "pts": 0.033,
+      "t": 0.0,
+      "file": "thumbs/f000.jpg"
+    },
+    {
+      "frame": 59,
+      "pts": 2.001633,
+      "t": 1.968633,
+      "file": "thumbs/f059.jpg"
+    },
+    {
+      "frame": 118,
+      "pts": 3.970267,
+      "t": 3.937267,
+      "file": "thumbs/f118.jpg"
+    },
+    {
+      "frame": 177,
+      "pts": 5.9389,
+      "t": 5.9059,
+      "file": "thumbs/f177.jpg"
+    },
+    {
+      "frame": 236,
+      "pts": 7.907533,
+      "t": 7.874533,
+      "file": "thumbs/f236.jpg"
+    },
+    {
+      "frame": 295,
+      "pts": 9.876167,
+      "t": 9.843167,
+      "file": "thumbs/f295.jpg"
+    }
+  ]
+}
