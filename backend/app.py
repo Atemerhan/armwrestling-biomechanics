@@ -71,17 +71,22 @@ def video_path(folder):
     return folder / ("source" + read(folder/"input.json")["extension"])
 
 
-def run(folder, seed=None):
+def run(folder, seeds=None):
     def progress(done, total):
         if done in (0, total) or done % 15 == 0:
             state(folder, "processing", done=done, total=total)
     try:
-        if seed is None:
+        # Each propagation starts with the original automatic result. Retrying or removing
+        # a seed must restore all model landmarks and hand geometry it previously replaced.
+        base = folder / "automatic.json"
+        if seeds is None or not base.exists():
             result = analyze(video_path(folder), read(folder/"input.json")["hand"], progress)
+            write_json(base, result)
         else:
-            result = read(folder/"analysis.json")
-            result["seeds"].append(seed)
-            summarize(track(video_path(folder), result, result["seeds"], progress))
+            result = read(base)
+        if seeds:
+            result["seeds"] = seeds
+            summarize(track(video_path(folder), result, seeds, progress))
         result["metadata"]["filename"] = read(folder/"input.json")["name"]
         write_json(folder/"analysis.json", result)
         q = result["quality"]
@@ -142,22 +147,32 @@ class Seed(BaseModel):
     athletes: dict
 
 
-@app.post("/api/jobs/{job_id}/track", status_code=202)
-def job_track(job_id: str, seed: Seed):
+def queue_tracking(job_id, submitted, append):
     folder = folder_for(job_id)
-    data = seed.model_dump()
     with MUTEX:
         current = read(folder/"status.json")
         if current["status"] not in ("ready", "partial") or not (folder/"analysis.json").is_file():
             raise HTTPException(409, "请等待当前分析结束")
         result = read(folder/"analysis.json")
+        seeds = result.get("seeds", []) + submitted if append else submitted
         try:
-            norm_seeds([data], len(result["frames"]))
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            if seeds:
+                norm_seeds(seeds, len(result["frames"]))
+        except (ValueError, KeyError, TypeError, AttributeError, OverflowError) as exc:
             raise HTTPException(422, str(exc))
         record = state(folder, "queued", done=0, total=None)
-        POOL.submit(run, folder, data)
+        POOL.submit(run, folder, seeds)
         return record
+
+
+@app.post("/api/jobs/{job_id}/track", status_code=202)
+def job_track(job_id: str, seed: Seed):
+    return queue_tracking(job_id, [seed.model_dump()], append=True)
+
+
+@app.post("/api/jobs/{job_id}/seeds", status_code=202)
+def replace_seeds(job_id: str, seeds: list[Seed]):
+    return queue_tracking(job_id, [seed.model_dump() for seed in seeds], append=False)
 
 
 @app.get("/api/health")

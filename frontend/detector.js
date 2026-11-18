@@ -1,4 +1,5 @@
 // Browser-local inference on decoded images. Keep container timestamps; never fill missing observations.
+import {assignSequence,shirtColor} from './association.js';
 import {readVideoPTS} from './video-clock.js';
 const vendor=new URL('./vendor/mediapipe/',import.meta.url);
 const cdn='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/';
@@ -7,27 +8,7 @@ const names={0:'nose',11:'leftShoulder',12:'rightShoulder',13:'leftElbow',14:'ri
 function describe(lm){
  const points={};
  for(const [i,k] of Object.entries(names)){const p=lm[i];if(p && p.visibility>=.55 && p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1)points[k]={x:p.x,y:p.y,z:p.z,score:p.visibility,source:'model'}}
- const torso=['leftShoulder','rightShoulder','leftHip','rightHip'].map(k=>points[k]).filter(Boolean);
- if(torso.length<2)return null;
- const xs=lm.map(p=>p.x),ys=lm.map(p=>p.y);
- return {points,hands:{},cx:torso.reduce((v,p)=>v+p.x,0)/torso.length,cy:torso.reduce((v,p)=>v+p.y,0)/torso.length,area:(Math.min(1,Math.max(...xs))-Math.max(0,Math.min(...xs)))*(Math.min(1,Math.max(...ys))-Math.max(0,Math.min(...ys)))}
-}
-export function associate(candidates,prev,t){
- const pool=candidates.filter(Boolean).sort((a,b)=>b.area-a.area), out={};
- if(!prev.size){
-   if(pool.length<2 || (pool[2]&&pool[2].area>pool[1].area*.88))return out;
-   const pair=pool.slice(0,2).sort((a,b)=>a.cx-b.cx);if(pair[1].cx-pair[0].cx<.05)return out;
-   out.A=pair[0];out.B=pair[1]
- }else{
-   const pairs=[];
-   for(const [id,p] of prev)for(const c of pool){
-     const dt=t-p.t,d=Math.hypot(c.cx-p.cx,c.cy-p.cy);
-     if(dt>=0&&dt<2.0&&d<Math.min(.27,.085+.55*dt))pairs.push({id,c,d})
-   }
-   for(const a of pairs)if(!pairs.some(b=>b!==a&&(a.id===b.id||a.c===b.c)&&b.d<a.d+.02))out[a.id]=a.c
- }
- for(const [id,c] of Object.entries(out)){prev.set(id,{cx:c.cx,cy:c.cy,t});out[id]={points:c.points,hands:{}}}
- return out
+ return {points}
 }
 function attachHands(athletes,hands,aspect){
  const pairs=[];
@@ -63,17 +44,31 @@ export async function analyzeVideo(file,{hand='right',signal,onProgress=()=>{},p
    const model=(n)=>local?base+'models/'+n+'.task':weights+(n==='pose_landmarker_lite'?'pose_landmarker/pose_landmarker_lite':'hand_landmarker/hand_landmarker')+'/float16/1/'+n+'.task';
    pose=await PoseLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:model('pose_landmarker_lite'),delegate:'CPU'},runningMode:'VIDEO',numPoses:4});
    const warnings=[];try{handModel=await HandLandmarker.createFromOptions(fs,{baseOptions:{modelAssetPath:model('hand_landmarker'),delegate:'CPU'},runningMode:'VIDEO',numHands:4})}catch(e){warnings.push('手部检测不可用 '+e.message)}
-   const frames=[],prev=new Map(),w=v.videoWidth,h=v.videoHeight;
+   const observations=[],fingers=[],w=v.videoWidth,h=v.videoHeight;
+   const patch=document.createElement('canvas');
+   patch.width=Math.min(256,w);patch.height=Math.max(1,Math.round(patch.width*h/w));
+   const ctx=patch.getContext('2d',{willReadFrequently:true});
    for(let i=0;i<pts.length;i++){
      signal?.throwIfAborted();
      const t=pts[i],next=pts[i+1]??v.duration,target=Math.min(v.duration-.00001,t+Math.max(0,next-t)*.45);
      if(Math.abs(v.currentTime-target)>.000001)await waitEvent(v,'seeked',()=>{v.currentTime=target},signal);
      const people=pose.detectForVideo(v,t*1000).landmarks.map(describe);
-     const athletes=associate(people,prev,t);
-     if(handModel&&Object.keys(athletes).length)attachHands(athletes,handModel.detectForVideo(v,t*1000).landmarks,w/h);
-     frames.push({i,t,athletes});onProgress({done:i+1,total:pts.length,status:'逐帧分析'});
+     if(people.length){
+       ctx.drawImage(v,0,0,patch.width,patch.height);
+       const image=ctx.getImageData(0,0,patch.width,patch.height);
+       people.forEach(person=>person.color=shirtColor(image,person.points));
+     }
+     observations.push(people);
+     fingers.push(handModel&&people.length ? handModel.detectForVideo(v,t*1000).landmarks : []);
+     onProgress({done:i+1,total:pts.length,status:'逐帧分析'});
      if(i%4===0)await new Promise(r=>setTimeout(r,0))
    }
-   return {schema:1,hand,metadata:{pts,width:w,height:h,duration:v.duration,videoEnd:Math.min(v.duration,pts.at(-1)+(pts.at(-1)-pts.at(-2)||0)),fps:pts.length>1?(pts.length-1)/(pts.at(-1)-pts[0]):null,timestampSource:'MP4 presentation table',frameCount:pts.length},frames,model:{name:'MediaPipe Tasks Vision 0.10.14 / CPU'},warnings}
+   const assignments=assignSequence(observations,pts,hand,w/h);
+   const frames=assignments.map((athletes,i)=>{
+     attachHands(athletes,fingers[i],w/h);
+     return {i,t:pts[i],athletes};
+   });
+   warnings.push('浏览器模式执行双向身份关联。图像光流传播需要本地分析服务。');
+   return {schema:1,hand,metadata:{pts,width:w,height:h,duration:v.duration,videoEnd:Math.min(v.duration,pts.at(-1)+(pts.at(-1)-pts.at(-2)||0)),fps:pts.length>1?(pts.length-1)/(pts.at(-1)-pts[0]):null,timestampSource:'MP4 presentation table',frameCount:pts.length},frames,model:{name:'MediaPipe Tasks Vision 0.10.14 / CPU',association:'competing-wrist-pair/bidirectional-v1'},warnings}
  }finally{pose?.close();handModel?.close();v.removeAttribute('src');v.load();URL.revokeObjectURL(src)}
 }

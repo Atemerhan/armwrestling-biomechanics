@@ -1,71 +1,35 @@
-"""Sparse, bidirectionally checked patch tracking of human-selected pixels."""
-import contextlib
+"""Propagate labelled pixels over short intervals with checked pyramidal optical flow."""
 import math
 import shutil
 import tempfile
 from pathlib import Path
 
+import cv2
 import numpy as np
-from scipy.signal import correlate
 
 from .media import decoded, decode_size
 from .pose import INDEX
 
 
-def _windowsum(a, side):
-    summed = np.pad(a, ((1, 0), (1, 0))).cumsum(axis=0).cumsum(axis=1)
-    return summed[side:, side:] - summed[:-side, side:] - summed[side:, :-side] + summed[:-side, :-side]
-
-
-def _peak(corr, y, x):
-    offsets = []
-    for a, b in (((y, x-1), (y, x+1)), ((y-1, x), (y+1, x))):
-        if min(*a, *b) < 0 or max(a[0], b[0]) >= corr.shape[0] or max(a[1], b[1]) >= corr.shape[1]:
-            offsets.append(0.)
-            continue
-        center, lo, hi = corr[y, x], corr[a], corr[b]
-        denom = 2 * (2*center - lo - hi)
-        offsets.append(float(np.clip((hi-lo)/denom, -.5, .5)) if denom > 1e-8 else 0.)
-    return offsets
-
-
-def _locate(source, target, point, radius=7, reach=16):
-    """Normalized cross-correlation; output is a pixel match, not an anatomical detection."""
-    x, y = (round(point[0]), round(point[1]))
-    h, w = source.shape
-    if min(x, y, w-1-x, h-1-y) < radius:
-        return None
-    side = radius*2 + 1
-    template = source[y-radius:y+radius+1, x-radius:x+radius+1].astype(float)
-    template -= template.mean()
-    norm = np.linalg.norm(template)
-    if norm < 3.0 * side:
-        return None
-    x0, x1 = max(0, x-radius-reach), min(w, x+radius+reach+1)
-    y0, y1 = max(0, y-radius-reach), min(h, y+radius+reach+1)
-    crop = target[y0:y1, x0:x1].astype(float)
-    local_var = _windowsum(crop**2, side) - _windowsum(crop, side)**2 / side**2
-    ncc = correlate(crop, template, mode="valid", method="fft") / (np.sqrt(np.maximum(local_var, 1e-8)) * norm)
-    iy, ix = np.unravel_index(ncc.argmax(), ncc.shape)
-    best = float(ncc[iy, ix])
-    if best < .73:
-        return None
-    rivals = ncc.copy()
-    rivals[max(0, iy-3):iy+4, max(0, ix-3):ix+4] = -1.
-    if best - rivals.max() < .025:
-        return None
-    dx, dy = _peak(ncc, iy, ix)
-    return (x0 + ix + radius + dx + point[0] - x, y0 + iy + radius + dy + point[1] - y), min(best, 1.)
-
-
-def step(previous, current, point):
-    hit = _locate(previous, current, point)
-    if hit is None:
-        return None
-    back = _locate(current, previous, hit[0])
-    if back is None or math.dist(back[0], point) > 1.5:
-        return None
-    return hit[0], min(hit[1], back[1])
+def flow_step(previous, current, active):
+    """Reject lost texture, photometric mismatch, large round trips and points outside the image."""
+    if not active:
+        return {}
+    h, w = current.shape
+    keys = list(active)
+    xy = np.float32([active[k][0] for k in keys]).reshape(-1, 1, 2)
+    options = dict(winSize=(21, 21), maxLevel=3,
+                   criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
+    dst, ok, residual = cv2.calcOpticalFlowPyrLK(previous, current, xy, None, **options)
+    back, reverse_ok, _ = cv2.calcOpticalFlowPyrLK(current, previous, dst, None, **options)
+    accepted = {}
+    for i, key in enumerate(keys):
+        x, y = map(float, dst[i, 0])
+        error = float(np.linalg.norm(back[i, 0] - xy[i, 0]))
+        if (ok[i, 0] and reverse_ok[i, 0] and residual[i, 0] < 22 and error <= 1.5
+                and 0 <= x < w and 0 <= y < h):
+            accepted[key] = ((x, y), active[key][1], error)
+    return accepted
 
 
 def norm_seeds(seeds, count):
@@ -92,7 +56,7 @@ def norm_seeds(seeds, count):
     return normalized
 
 
-def _walk(images, pts, seeds, backward, progress):
+def _walk(images, pts, seeds, backward, progress, limit):
     h, w = images.shape[1:]
     tracks = [{} for _ in images]
     seq = range(len(images)-1, -1, -1) if backward else range(len(images))
@@ -100,15 +64,10 @@ def _walk(images, pts, seeds, backward, progress):
     active = {}
     for done, i in enumerate(seq):
         if previous is not None:
-            updated = {}
-            for key, (xy, start) in active.items():
-                if abs(pts[i] - pts[start]) > 1.1:
-                    continue
-                hit = step(images[previous], images[i], xy)
-                if hit:
-                    updated[key] = (hit[0], start)
-                    tracks[i][key] = (hit[0][0]/w, hit[0][1]/h, hit[1], start)
-            active = updated
+            active = {k: v for k, v in active.items() if abs(pts[i] - pts[v[1]]) <= limit}
+            active = flow_step(images[previous], images[i], active)
+            for key, ((x, y), start, error) in active.items():
+                tracks[i][key] = (x/w, y/h, error, start)
         for key, (x, y) in seeds.get(i, {}).items():
             active[key] = ((x*w, y*h), i)
         previous = i
@@ -124,21 +83,14 @@ def _merge_point(fwd, bwd, manual, i, w, h):
     options = [item for item in (fwd, bwd) if item is not None]
     if not options:
         return None
-    x, y, score, seed = min(options, key=lambda item: abs(i-item[3]))
-    return dict(x=round(x, 7), y=round(y, 7), z=None, score=round(score, 5),
+    x, y, error, seed = min(options, key=lambda item: abs(i-item[3]))
+    return dict(x=round(x, 7), y=round(y, 7), z=None, score=None, flowRoundTripPx=round(error, 3),
                 source="tracked", seedFrame=seed)
 
 
-def track(path, analysis, seeds, progress=lambda done, total: None):
-    meta, frames = analysis["metadata"], analysis["frames"]
-    n = len(frames)
-    normalized = norm_seeds(seeds, n)
+def _propagate(path, meta, normalized, limit, progress):
     w, h = decode_size(meta, 640)
-    for frame in frames:
-        for athlete in frame["athletes"].values():
-            for key in list(athlete["points"]):
-                if athlete["points"][key]["source"] in ("manual", "tracked"):
-                    del athlete["points"][key]
+    n = len(meta["pts"])
     with tempfile.TemporaryDirectory() as scratch:
         if shutil.disk_usage(scratch).free < w*h*n + 2_000_000:
             raise ValueError("跟踪缓存空间不足，可先剪辑视频")
@@ -148,18 +100,51 @@ def track(path, analysis, seeds, progress=lambda done, total: None):
                 for i, img in enumerate(source):
                     images[i] = img
                     progress(i+1, 3*n)
-            fwd = _walk(images, meta["pts"], normalized, False, lambda d: progress(n+d, 3*n))
-            bwd = _walk(images, meta["pts"], normalized, True, lambda d: progress(2*n+d, 3*n))
+            fwd = _walk(images, meta["pts"], normalized, False, lambda d: progress(n+d, 3*n), limit)
+            bwd = _walk(images, meta["pts"], normalized, True, lambda d: progress(2*n+d, 3*n), limit)
         finally:
             del images
-    for i, frame in enumerate(frames):
-        manual = normalized.get(i, {})
-        for key in (fwd[i].keys() | bwd[i].keys() | manual.keys()):
-            point = _merge_point(fwd[i].get(key), bwd[i].get(key), manual.get(key), i, w, h)
-            if point:
-                actor, joint = key
-                athlete = frame["athletes"].setdefault(actor, {"points": {}, "hands": {}})
-                if joint not in athlete["points"] or point["source"] == "manual":
-                    athlete["points"][joint] = point
-        frame["athletes"] = {k:v for k,v in frame["athletes"].items() if v["points"]}
+    return fwd, bwd, w, h
+
+
+def fill_model_gaps(path, analysis):
+    """Only use actual visible model landmarks to start short tracks. Preserve unknown depth."""
+    seeds = {}
+    for frame in analysis["frames"]:
+        for actor, person in frame["athletes"].items():
+            for joint, p in person["points"].items():
+                if p["score"] >= 0.75:
+                    seeds.setdefault(frame["i"], {})[actor, joint] = (p["x"], p["y"])
+    if seeds:
+        _apply_flow(path, analysis, seeds, manual=False)
+
+
+def track(path, analysis, seeds, progress=lambda done, total: None):
+    normalized = norm_seeds(seeds, len(analysis["frames"]))
+    _apply_flow(path, analysis, normalized, manual=True, progress=progress)
     return analysis
+
+
+def _apply_flow(path, analysis, seeds, manual, progress=lambda done, total: None):
+    meta = analysis["metadata"]
+    fwd, bwd, w, h = _propagate(path, meta, seeds, 1.1 if manual else 0.4, progress)
+    for i, frame in enumerate(analysis["frames"]):
+        for key in sorted(fwd[i].keys() | bwd[i].keys() | seeds.get(i, {}).keys()):
+            actor, joint = key
+            athlete = frame["athletes"].get(actor)
+            if not manual and athlete and joint in athlete["points"]:
+                continue
+            seed = seeds.get(i, {}).get(key) if manual else None
+            point = _merge_point(fwd[i].get(key), bwd[i].get(key), seed, i, w, h)
+            if point is None:
+                continue
+            if point["source"] == "tracked":
+                point["seedSource"] = "manual" if manual else "model"
+            if athlete is None:
+                athlete = frame["athletes"][actor] = {"points": {}, "hands": {}}
+            # Once the operator moves a wrist, old finger geometry may belong to a different hand.
+            if joint.endswith("Wrist") and joint[:-5] in athlete["hands"]:
+                root = athlete["hands"][joint[:-5]][0]
+                if math.hypot((point["x"]-root["x"])*w, (point["y"]-root["y"])*h) > 0.04*w:
+                    del athlete["hands"][joint[:-5]]
+            athlete["points"][joint] = point

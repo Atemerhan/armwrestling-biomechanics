@@ -5,8 +5,9 @@ import json
 from pathlib import Path
 
 from .media import decoded, probe
-from .pose import Detector
-from .tracking import track
+from .association import assign_sequence, shirt_color
+from .pose import Detector, match_hands
+from .tracking import fill_model_gaps, track
 
 
 def summarize(analysis):
@@ -45,13 +46,27 @@ def analyze(path, hand="right", progress=lambda *args: None, use_model=True):
                 result["warnings"].append("自动姿态模型不可用：" + str(exc))
         else:
             result["warnings"].append("此次操作已关闭自动姿态推理")
+        poses, hands, colors = [], [], []
         progress(0, meta["frameCount"])
         with decoded(path, meta, grey=detector is None, max_width=960 if detector else 160) as images:
             for i, image in enumerate(images):
                 t = meta["pts"][i]
-                athletes = detector.run(image, t) if detector else {}
-                frames.append(dict(i=i, t=t, athletes=athletes))
+                if detector:
+                    candidates, fingers = detector.detect(image)
+                    poses.append(candidates)
+                    colors.append([shirt_color(image, p) for p in candidates])
+                    hands.append(fingers)
+                frames.append(dict(i=i, t=t, athletes={}))
                 progress(i+1, meta["frameCount"])
+    if detector:
+        aspect = meta["width"] / meta["height"]
+        matches = assign_sequence(poses, meta["pts"], colors, hand, aspect)
+        for frame, candidates, fingers, match in zip(frames, poses, hands, matches):
+            athletes = {actor: {"points": candidates[j], "hands": {}} for actor, j in match.items()}
+            match_hands(athletes, fingers, aspect)
+            frame["athletes"] = athletes
+        fill_model_gaps(path, result)
+        result["model"]["association"] = "competing-wrist-pair/bidirectional-v1"
     if detector and not any(f["athletes"] for f in frames):
         result["warnings"].append("未取得可关联的双人姿态。请确认视角并人工标注")
     return summarize(result)
