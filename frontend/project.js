@@ -17,6 +17,18 @@ export async function unpackProject(file){
  if(session.version!==1||!['left','right'].includes(session.hand))throw Error('无效项目参数');
  const media=file.slice(12+len,file.size,session.type);
  if(await digest(media)!==session.mediaHash)throw Error('原视频校验失败');
- const data=session.data;if(data&&(!Array.isArray(data.frames)||!Array.isArray(data.metadata?.pts)||data.metadata.pts.some((t,i,a)=>!Number.isFinite(t)||(i>0&&t<=a[i-1]))))throw Error('分析帧索引无效');
+ const data=session.data;
+ if(data){
+   const pts=data.metadata?.pts;
+   if(!Array.isArray(pts)||!Array.isArray(data.frames)||
+      pts.some((t,i)=>!Number.isFinite(t)||(i>0&&t<=pts[i-1])))throw Error('分析帧索引无效');
+   const seen=new Set();
+   for(const frame of data.frames){
+     if(!Number.isInteger(frame?.i)||frame.i<0||frame.i>=pts.length||seen.has(frame.i)||
+        !Number.isFinite(frame.t)||Math.abs(pts[frame.i]-frame.t)>.002)throw Error('分析帧与原视频时间索引不一致');
+     seen.add(frame.i);
+   }
+   if(data.metadata.sha256 && data.metadata.sha256!==session.mediaHash)throw Error('分析数据与原视频不匹配');
+ }
  return {session,media}
 }

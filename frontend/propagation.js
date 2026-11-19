@@ -13,3 +13,16 @@ export function correctionSeeds(existing, edits) {
     for (const [actor,points] of Object.entries(athletes)) add(Number(i),actor,points);
   return [...rows.values()].sort((a,b)=>a.frame-b.frame);
 }
+
+export function checkTrackingBase(saved, automatic) {
+  if (!saved) return;
+  const a=saved.metadata, b=automatic.metadata;
+  if (a.width!==b.width || a.height!==b.height ||
+      (a.sha256 && b.sha256 && a.sha256!==b.sha256) ||
+      a.pts.length!==b.pts.length || a.pts.some((t,i)=>Math.abs(t-b.pts[i])>.002)) {
+    throw Error('原视频或帧索引不同，已保留当前项目');
+  }
+  if (saved.model && !automatic.model) {
+    throw Error('本地姿态模型未就绪，已保留已有重建。请安装模型后重试');
+  }
+}

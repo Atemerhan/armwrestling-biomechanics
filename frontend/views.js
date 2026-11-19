@@ -27,6 +27,23 @@ export function angleTable(athletes,hand,aspect){
  return table(rows,'指标')
 }
 function table(rows,h){return '<table class="tbl"><thead><tr><th>'+h+'</th><th class="tA">A · 蓝</th><th class="tB">B · 红</th></tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map(t=>'<td>'+e(t)+'</td>').join('')+'</tr>').join('')+'</tbody></table>'}
+export function evidenceTable(athletes,hand){
+ function describe(point){
+   if(!point)return '缺失';
+   if(point.source==='manual')return '人工校正';
+   if(point.source==='model')return '姿态模型';
+   if(point.source==='tracked'){
+     const origin={manual:'人工点',model:'模型点'}[point.seedSource]??'起点类型未知';
+     const frame=Number.isInteger(point.seedFrame)?'第 '+(point.seedFrame+1)+' 帧':'起始帧未知';
+     return '光流 · '+origin+' · '+frame;
+   }
+   return '来源未知';
+ }
+ const rows=[['肩','Shoulder'],['肘','Elbow'],['腕','Wrist']].map(([name,key])=>[
+   name,...['A','B'].map(id=>describe(athletes[id]?.points?.[hand+key]))
+ ]);
+ return table(rows,'比赛侧关节');
+}
 export function roleTable(role){return table(['biceps','brachioradialis','pronatorTeres','wristFlexors','fingerFlexors'].map(k=>[muscles[k][0],role.A[k]||'未知',role.B[k]||'未知']),'肌群 · 定性')}
 export function drawChart(data,t,edits,hand,metric){
  const c=$('chart'),rect=c.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1),w=Math.round(rect.width*dpr),h=Math.round(rect.height*dpr);if(w<2||h<2)return;

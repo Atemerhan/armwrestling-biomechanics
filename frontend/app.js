@@ -1,14 +1,16 @@
 import {ArmScene,drawMuscleStudy,drawReprojection,fitTable} from './scene.js';
 import {icon} from './icons.js';
 import {clock,indexAt,frameAt,stateFor,roles,muscles,techniques,stages,annotationAt,escaped as esc} from './metrics.js';
-import {$,layoutVideo,overlayPoints,angleTable,roleTable,drawChart} from './views.js';
-import {correctionSeeds} from './propagation.js';
+import {$,layoutVideo,overlayPoints,angleTable,roleTable,evidenceTable,drawChart} from './views.js';
+import {correctionSeeds,checkTrackingBase} from './propagation.js';
+import {decodeFilmstrip} from './filmstrip.js';
 import {packProject,unpackProject} from './project.js';
 import {readVideoPTS} from './video-clock.js';
 
 const v=$('video'),dlg=$('dialog'),scene=new ArmScene($('scene')),atlas=$('atlas'),layers={bones:true,muscles:true,deep:false};
 const fresh=()=>({version:1,name:'',hand:'right',data:null,edits:{},notes:[],bookmarks:[],tables:{},grips:{},trim:[0,null],loop:false,sample:false});
 let s=fresh(),media=null,objectURL=null,sequence=0,task=null,busy='',job=null,edit=null,t=0,thumbs=[],frameIndex=-1,atlasYaw=-.3,selected='biceps',activeTab=0;
+let previewTask=null;
 let mode=$('overlayMode').value,visibleNames=true,thumbFocus=-1;
 const api=async(path,opts)=>{const r=await fetch(path,opts);if(!r.ok)throw Error('服务返回 '+r.status);return r.json()};
 const fmt=n=>Number.isFinite(n)?n.toFixed(1):'—';
@@ -31,7 +33,7 @@ function quality(){
  $('quality').innerHTML='<b>'+icon('shield-check',13)+' 重建质量</b><span><i class="dot"></i> '+(v.readyState>=2?'已解码':'等候解码')+'</span><span>'+esc(busy||('竞赛侧关键点 '+count+' / 6'))+'</span><span>模型深度 '+q.modelDepth+' 点</span><span>平面估计 '+q.planar+' 点</span><span>独立回投误差 —</span><button class="bare" id="qualityMore">查看详情 ↗</button>';
  bind('qualityMore',qualityDialog)
 }
-function qualityDialog(){const q=scene.quality();modal('重建质量与证据','<p>'+esc(s.name)+'</p><p>时间来源　'+esc(s.data?.metadata.timestampSource||'仅浏览器播放时钟')+'<br>模型　'+esc(s.data?.model?.name||'未运行')+'<br>图谱　'+esc(q.anatomy)+'<br>当前帧人工点　'+q.manual+'<br>桌角拟合 RMS　'+fmt(q.tableResidualPx)+' px<br>人体独立回投误差　未知<br>接触约束　'+esc(q.contact.state)+'</p><p>模型二维点和深度均为估计。人工点表示操作者在影像中标定的位置，光流点来自相邻画面跟踪，起点可以是人工点或模型点。单机位深度与个体肌腱形变仍待验证。</p><p>'+esc(s.data?.warnings?.join('；')||'')+'</p>','RECONSTRUCTION QUALITY')}
+function qualityDialog(){const q=scene.quality();modal('重建质量与证据','<p>'+esc(s.name)+'</p><p>时间来源　'+esc(s.data?.metadata.timestampSource||'仅浏览器播放时钟')+'<br>模型　'+esc(s.data?.model?.name||'未运行')+'<br>图谱　'+esc(q.anatomy)+'<br>当前帧人工点　'+q.manual+'<br>桌角拟合 RMS　'+fmt(q.tableResidualPx)+' px<br>人体独立回投误差　未知<br>接触约束　'+esc(q.contact.state)+'</p>'+evidenceTable(stateFor(s.data,t,s.edits),s.hand)+'<p>模型二维点和深度均为估计。人工点表示操作者在影像中标定的位置，光流点来自相邻画面跟踪，起点可以是人工点或模型点。单机位深度与个体肌腱形变仍待验证。</p><p>'+esc(s.data?.warnings?.join('；')||'')+'</p>','RECONSTRUCTION QUALITY')}
 function updateAtlas(){
  const r=atlas.getBoundingClientRect();atlas.width=Math.max(1,r.width*2);atlas.height=Math.max(1,r.height*2);
  drawMuscleStudy(atlas.getContext('2d'),scene,selected,{yaw:atlasYaw,pitch:.2});$('atlasTag').textContent='图谱参考姿态';$('muscleEN').textContent=muscles[selected]?.[1]||selected
@@ -81,12 +83,19 @@ function marks(){const el=$('marks');el.className=s.bookmarks.length?'marks':'';
 bind('bookmark',()=>{if(!s.bookmarks.some(x=>Math.abs(x.t-t)<.001))s.bookmarks.push({t});marks();toast('已添加书签 '+clock(t))});
 function sourceInfo(){const m=s.data?.metadata;$('assetName').textContent=s.sample?'DVIDS / 2–6 B-ROLL':s.name;$('hand').textContent=s.hand==='left'?'左手比赛':'右手比赛';$('sourceMeta').textContent=(m?.width||v.videoWidth||'—')+' × '+(m?.height||v.videoHeight||'—')+'　'+(m?.fps?m.fps.toFixed(2)+' FPS':'帧率未知')+'　'+(s.sample?'DVIDS 实拍样片':'本地视频')}
 async function mount(blob,session){
- const rev=++sequence;task?.abort();task=null;busy='';job=null;edit=null;t=0;frameIndex=-1;v.pause();s=session;media=blob;
+ const rev=++sequence;previewTask?.abort();task?.abort();task=null;busy='';job=null;edit=null;t=0;frameIndex=-1;v.pause();s=session;media=blob;
  if(objectURL)URL.revokeObjectURL(objectURL);objectURL=URL.createObjectURL(blob);v.poster=s.sample?'./datasets/poster.jpg':'';v.src=objectURL;
  await new Promise((resolve,reject)=>{v.addEventListener('loadeddata',resolve,{once:true});v.addEventListener('error',()=>reject(Error('解码失败')),{once:true})});
  if(rev!==sequence)return;layoutVideo(v);marks();sourceInfo();setThumbs([]);
  if(s.sample){const list=await api('./datasets/thumbs.json');if(rev!==sequence)return;setThumbs(list.frames.map(x=>({t:x.t,url:'./datasets/'+x.file})))}
- else setThumbs(Array.from({length:6},(_,i)=>({t:v.duration*i/6})));
+ else{
+   const times=Array.from({length:6},(_,i)=>v.duration*i/6);
+   setThumbs(times.map(t=>({t})));
+   previewTask=new AbortController();
+   decodeFilmstrip(objectURL,times,previewTask.signal).then(list=>{
+     if(rev===sequence){setThumbs(list);redraw()}
+   }).catch(error=>{if(rev===sequence)toast(error.message)})
+ }
  seek(session.time??(s.sample?s.data.metadata.pts[110]+.001:0));redraw(v.currentTime)
 }
 async function sample(){const [blob,data]=await Promise.all([fetch('./datasets/bout.mp4').then(r=>{if(!r.ok)throw Error('样片读取失败');return r.blob()}),api('./datasets/bout-analysis.json')]);await mount(blob,{...fresh(),name:'Arm Wrestling with 2/6 · B-Roll',sample:true,data})}
@@ -103,32 +112,35 @@ async function awaitJob(id,ctl,label){
  return api('./api/jobs/'+id+'/analysis',{signal:ctl.signal})
 }
 async function createJob(file,ctl){
+ const hand=s.hand;
  const form=new FormData();form.append('file',file,s.sample?'bout.mp4':s.name);
- const result=await api('./api/jobs?hand='+s.hand,{method:'POST',body:form,signal:ctl.signal});
+ const result=await api('./api/jobs?hand='+hand,{method:'POST',body:form,signal:ctl.signal});
  ctl.signal.throwIfAborted();
- return {id:result.id,hand:s.hand}
+ return {id:result.id,hand}
 }
-async function propagateCorrections(){
+function currentSeeds(){return correctionSeeds(s.data?.seeds,s.edits)}
+async function applySeeds(id,seeds,ctl){
+ await api('./api/jobs/'+id+'/seeds',{method:'POST',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify(seeds),signal:ctl.signal});
+ return awaitJob(id,ctl,'双向光流追踪')
+}
+async function propagateCorrections(seeds=currentSeeds(),removing=false){
  if(task)throw Error('请等待当前分析完成');
- const seeds=correctionSeeds(s.data?.seeds,s.edits);
- if(!seeds.length)throw Error('请先标记一个可见关节');
+ if(!removing&&!seeds.length)throw Error('请先标记一个可见关节');
  const ctl=new AbortController(), rev=sequence;
  task=ctl;close();
  try{
    const h=await api('./api/health',{signal:ctl.signal}).catch(()=>null);
    if(h?.status!=='ok')throw Error('跨帧追踪需要本地服务，请运行 python run.py 打开项目');
    if(!job || job.hand!==s.hand){
-     job=await createJob(media,ctl);
-     const base=await awaitJob(job.id,ctl,'准备原视频');
-     const pts=s.data.metadata.pts, other=base.metadata.pts;
-     if(pts.length!==other.length || pts.some((t,i)=>Math.abs(t-other[i])>.002)){
-       job=null;throw Error('当前项目与本地解码帧索引不一致，请重新分析视频');
-     }
+     const candidate=await createJob(media,ctl);
+     const base=await awaitJob(candidate.id,ctl,'准备原视频');
+     checkTrackingBase(s.data,base);
+     job=candidate;
    }
-   await api('./api/jobs/'+job.id+'/seeds',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(seeds),signal:ctl.signal});
-   const data=await awaitJob(job.id,ctl,'双向光流追踪');
+   const data=await applySeeds(job.id,seeds,ctl);
    if(rev!==sequence)return;
-   s.data=data;s.edits={};sourceInfo();redraw();toast('已更新关键帧及邻近画面的追踪结果')
+   s.data=data;s.edits={};sourceInfo();redraw();toast(removing?'已撤回该帧关节校正并重新追踪':'已更新关键帧及邻近画面的追踪结果')
  }catch(e){if(!ctl.signal.aborted)toast(e.message)}
  finally{if(task===ctl){task=null;notifyProgress('')}}
 }
@@ -137,22 +149,29 @@ async function runAnalysis(file){
  try{
    let server=false;
    try{const h=await api('./api/health',{signal:ctl.signal});server=h.status==='ok'}catch{}
+   const seeds=currentSeeds();
    let result;
    if(server){
-     job=await createJob(file,ctl);
-     result=await awaitJob(job.id,ctl,'后端逐帧分析');
+     const candidate=await createJob(file,ctl);
+     result=await awaitJob(candidate.id,ctl,'后端逐帧分析');
+     if(seeds.length){
+       checkTrackingBase(s.data,result);
+       result=await applySeeds(candidate.id,seeds,ctl);
+     }
+     job=candidate;
    }else{
+     if(seeds.length)throw Error('保留关键帧并重新追踪需要本地分析服务，当前项目已保留');
      const {analyzeVideo}=await import('./detector.js');
      result=await analyzeVideo(file,{signal:ctl.signal,hand:s.hand,onProgress:p=>{if(rev===sequence&&p.done%3===0)notifyProgress(p.status+' '+p.done+'/'+p.total)}})
    }
-   if(rev!==sequence||ctl.signal.aborted)return;s.data=result;notifyProgress('');sourceInfo();redraw();toast('分析完成，建议回看身份与遮挡帧')
+   if(rev!==sequence||ctl.signal.aborted)return;s.data=result;s.edits={};notifyProgress('');sourceInfo();redraw();toast('分析完成，建议回看身份与遮挡帧')
  }catch(e){if(rev!==sequence||ctl.signal.aborted)return;notifyProgress('分析未完成');toast(e.message);s.failure=e.message;redraw()}finally{if(task===ctl)task=null}
 }
 bind('upload',()=>$('vidInput').click());$('vidInput').onchange=async e=>{const file=e.target.files[0];e.target.value='';if(!file)return;try{await mount(file,{...fresh(),hand:s.hand,name:file.name});const rev=sequence,pts=await readVideoPTS(file);if(rev!==sequence)return;if(pts?.length){s.data={metadata:{width:v.videoWidth,height:v.videoHeight,duration:v.duration,pts,fps:pts.length>1?(pts.length-1)/(pts.at(-1)-pts[0]):null,timestampSource:'MP4 presentation table'},frames:pts.map((t,i)=>({t,i,athletes:{}}))};sourceInfo()}await runAnalysis(file)}catch(err){toast(err.message)}};
 $('projInput').onchange=async e=>{try{const f=e.target.files[0];if(f){const {session,media}=await unpackProject(f);await mount(media,session);toast('项目和视频校验通过')}}catch(err){toast(err.message)}finally{e.target.value=''}};
 function files(){modal('视频与项目','<p>当前视频　'+esc(s.name)+'</p>'+btn('newvid','导入比赛视频')+btn('opens','打开 .armproject')+btn('reloadSample','打开实拍样片')+btn('repeatAnalysis','重新自动分析')+'<p>导入 MP4、MOV 或 WebM。可解码格式取决于浏览器。本地服务通过 FFmpeg 获取精确显示时间戳。</p>','FILE MANAGER');bind('newvid',()=>{close();$('vidInput').click()});bind('opens',()=>{close();$('projInput').click()});bind('reloadSample',()=>{close();return sample()});bind('repeatAnalysis',()=>{close();return runAnalysis(media)})}
 bind('files',files);
-function settings(){modal('工作台设置','<label>比赛用手<select id="setHand"><option value="right">右手比赛</option><option value="left">左手比赛</option></select></label><label><input type="checkbox" id="showNames"> 绘制关键点与二维角标</label>'+btn('applySettings','应用设置'),'WORKSPACE SETTINGS');$('setHand').value=s.hand;$('showNames').checked=visibleNames;bind('applySettings',()=>{s.hand=$('setHand').value;visibleNames=$('showNames').checked;sourceInfo();redraw();close()})}
+function settings(){if(task){toast('请等待当前分析完成');return}modal('工作台设置','<label>比赛用手<select id="setHand"><option value="right">右手比赛</option><option value="left">左手比赛</option></select></label><label><input type="checkbox" id="showNames"> 绘制关键点与二维角标</label>'+btn('applySettings','应用设置'),'WORKSPACE SETTINGS');$('setHand').value=s.hand;$('showNames').checked=visibleNames;bind('applySettings',()=>{s.hand=$('setHand').value;visibleNames=$('showNames').checked;sourceInfo();redraw();close()})}
 bind('settings',settings);bind('hand',settings);
 bind('layers',()=>{modal('解剖图层',Object.entries({bones:'骨骼与关节点',muscles:'浅层肌肉',deep:'深层肌肉'}).map(([k,n])=>'<label><input data-layer="'+k+'" type="checkbox" '+(layers[k]?'checked':'')+'> '+n+'</label>').join('')+'<p>独立肌腱、透明皮肤以及完整躯干网格尚未实现。图谱随可用关节点配准。</p>','ANATOMICAL LAYERS');$('db').onchange=e=>{if(e.target.dataset.layer){layers[e.target.dataset.layer]=e.target.checked;scene.setLayers(layers);redraw()}}});
 bind('clip',()=>{modal('片段裁剪与循环','<label>入点（秒） <input type="number" step=".001" id="in" value="'+s.trim[0]+'"></label><label>出点（秒） <input type="number" step=".001" id="out" value="'+(s.trim[1]??v.duration)+'"></label><label><input type="checkbox" id="loop" '+(s.loop?'checked':'')+'> 循环此片段</label>'+btn('applyTrim','应用片段')+btn('resetTrim','恢复全场'),'PLAYBACK RANGE');bind('applyTrim',()=>{const a=+$('in').value,b=+$('out').value;if(!(a>=0&&b>a&&b<=v.duration+.00001))throw Error('请输入有效的起止时间');s.trim=[a,b];s.loop=$('loop').checked;seek(a);close()});bind('resetTrim',()=>{s.trim=[0,null];s.loop=false;close()})});
@@ -160,8 +179,11 @@ const joints=['nose','rightShoulder','rightElbow','rightWrist','leftShoulder','l
 function correction(){
  if(task){toast('请等待当前分析完成');return}
  if(frameIndex<0||!frameAt(s.data,t)){toast('此帧缺少时间索引，请完成视频解码');return}
- modal('人工校正 · '+clock(t),'<p>选择运动员与关节，再点击画面中的实际位置。取点后可将校正沿视频向前、向后追踪。</p><label>运动员 <select id="who"><option>A</option><option>B</option></select></label><label>关节 <select id="joint">'+joints.map((k,i)=>'<option value="'+k+'">'+['鼻尖','右肩','右肘','右腕','左肩','左肘','左腕','右髋','左髋'][i]+'</option>').join('')+'</select></label>'+btn('markP','在视频上取点')+btn('propagateP','追踪已标记的关节')+btn('tableP','标定此帧桌面四角')+btn('gripP','标记抓握接触')+btn('releaseP','标记松手')+btn('clearP','撤销本帧新增修正'),'KEYFRAME EDITOR');
- bind('propagateP',propagateCorrections);
+ modal('人工校正 · '+clock(t),'<p>选择运动员与关节，再点击画面中的实际位置。取点后可将校正沿视频向前、向后追踪。</p><label>运动员 <select id="who"><option>A</option><option>B</option></select></label><label>关节 <select id="joint">'+joints.map((k,i)=>'<option value="'+k+'">'+['鼻尖','右肩','右肘','右腕','左肩','左肘','左腕','右髋','左髋'][i]+'</option>').join('')+'</select></label>'+btn('markP','在视频上取点')+btn('propagateP','追踪已标记的关节')+btn('tableP','标定此帧桌面四角')+btn('gripP','标记抓握接触')+btn('releaseP','标记松手')+btn('clearP','撤销本帧新增修正')+btn('removeSeed','撤回本帧已追踪的关节校正'),'KEYFRAME EDITOR');
+ bind('propagateP',()=>propagateCorrections());
+ const remove=$('removeSeed');
+ remove.disabled=!s.data?.seeds?.some(seed=>seed.frame===frameIndex);
+ bind('removeSeed',()=>propagateCorrections(currentSeeds().filter(seed=>seed.frame!==frameIndex),true));
  $('joint').value=s.hand+'Wrist';
  const armEdit=obj=>{edit={...obj,index:frameIndex};close();$('videoarea').classList.add('editing');toast(obj.type==='table'?'依次点击近左、近右、远右、远左桌角':'点击目标关节位置')};
  bind('markP',()=>armEdit({type:'point',who:$('who').value,key:$('joint').value}));bind('tableP',()=>armEdit({type:'table',corners:[]}));
@@ -178,8 +200,8 @@ function technique(){
  const entries=currentNotes();modal('技术特征与阶段','<p>记录此刻开始的技术推断。发力方向可与 Hook、Toproll、Press 并存。自动技术分类尚未验证。</p><label>运动员 <select id="ath"><option>A</option><option>B</option></select></label><label>阶段 <select id="phase"><option>Unknown</option>'+stages.map(x=>'<option>'+x+'</option>').join('')+'</select></label><div>'+techniques.map(x=>'<label style="display:inline-block;margin:3px 6px"><input type="checkbox" value="'+x+'" class="tech"> '+x+'</label>').join('')+'</div><label>结束时间（秒） <input id="until" type="number" step=".001" value="'+Math.min(v.duration,t+1).toFixed(3)+'"></label>'+btn('saveTech','保存此区间')+'<p>本帧已有记录　'+esc(entries.map(a=>a.athlete+' '+a.phase+' '+a.tags.join(' + ')).join(' / ')||'Unknown')+'</p>','TECHNIQUE REVIEW');
  bind('saveTech',()=>{const end=+$('until').value;if(!(end>t&&end<=v.duration+.001))throw Error('区间终点超出视频或早于起点');s.notes.push({athlete:$('ath').value,phase:$('phase').value,tags:[...document.querySelectorAll('.tech:checked')].map(el=>el.value),start:t,end,evidence:'manual_technical_inference'});close();redraw()})
 }
-function report(){return {project:s.name,time:t,hand:s.hand,dimensions:[v.videoWidth,v.videoHeight],frames:s.data?.metadata.pts.length??0,model:s.data?.model??null,analysisQuality:s.data?.quality??null,currentFrame:stateFor(s.data,t,s.edits),quality:scene.quality(),manualFrames:Object.keys(s.edits),annotations:s.notes,bookmarks:s.bookmarks,clip:s.trim,limits:'Single-view estimates; no measured EMG, force, torque or anatomical 3D accuracy.'}}
-function reportHtml(){return '<!doctype html><meta charset="utf-8"><title>腕力比赛分析报告</title><style>body{font:16px system-ui;max-width:800px;margin:40px auto;color:#182536}td,th{padding:8px;border-bottom:1px solid #ddd}table{width:100%}p{line-height:1.65}</style><h1>腕力比赛分析报告</h1><p>'+esc(s.name)+' · '+clock(t)+' / '+clock(v.duration)+'</p>'+angleTable(stateFor(s.data,t,s.edits),s.hand,v.videoWidth/v.videoHeight)+'<p>关节夹角由二维图像坐标计算。肌肉角色来自人工技术标签和定性规则。无实测肌电、测力、三维真值。</p><h2>阶段与技术标注</h2>'+s.notes.map(n=>'<p>'+clock(n.start)+' – '+clock(n.end)+'　'+esc(n.athlete+' '+n.phase+' '+n.tags.join(' + '))+' · 技术推断</p>').join('')+'<h2>重建记录</h2><p>模型 '+esc(s.data?.model?.name||'未运行')+'；索引帧 '+(s.data?.metadata.pts.length||0)+'；新增人工修正 '+Object.keys(s.edits).length+' 帧。独立三维回投误差未知。</p>'}
+function report(){return {project:s.name,time:t,hand:s.hand,dimensions:[v.videoWidth,v.videoHeight],frames:s.data?.metadata.pts.length??0,model:s.data?.model??null,analysisQuality:s.data?.quality??null,currentFrame:stateFor(s.data,t,s.edits),quality:scene.quality(),manualFrames:currentSeeds().map(seed=>seed.frame),annotations:s.notes,bookmarks:s.bookmarks,clip:s.trim,limits:'Single-view estimates; no measured EMG, force, torque or anatomical 3D accuracy.'}}
+function reportHtml(){return '<!doctype html><meta charset="utf-8"><title>腕力比赛分析报告</title><style>body{font:16px system-ui;max-width:800px;margin:40px auto;color:#182536}td,th{padding:8px;border-bottom:1px solid #ddd}table{width:100%}p{line-height:1.65}</style><h1>腕力比赛分析报告</h1><p>'+esc(s.name)+' · '+clock(t)+' / '+clock(v.duration)+'</p>'+angleTable(stateFor(s.data,t,s.edits),s.hand,v.videoWidth/v.videoHeight)+'<h2>本帧关键点来源</h2>'+evidenceTable(stateFor(s.data,t,s.edits),s.hand)+'<p>关节夹角由二维图像坐标计算。肌肉角色来自人工技术标签和定性规则。无实测肌电、测力、三维真值。</p><h2>阶段与技术标注</h2>'+s.notes.map(n=>'<p>'+clock(n.start)+' – '+clock(n.end)+'　'+esc(n.athlete+' '+n.phase+' '+n.tags.join(' + '))+' · 技术推断</p>').join('')+'<h2>重建记录</h2><p>模型 '+esc(s.data?.model?.name||'未运行')+'；索引帧 '+(s.data?.metadata.pts.length||0)+'；含人工关节校正 '+currentSeeds().length+' 帧。独立三维回投误差未知。</p>'}
 function exportMenu(){modal('导出与保存','<p>项目包含原始视频、分析帧、人工修正、桌面标定、技术标签和书签，可完整重新打开。</p>'+btn('saveProject','保存完整项目')+btn('savePic','导出 1920 × 1080 三维截图')+btn('saveReport','导出可打印分析报告')+btn('saveJSON','导出当前帧数据 JSON'),'EXPORT');bind('saveProject',async()=>{download(await packProject({...s,time:t},media),'bout.armproject');toast('已生成可重新打开的项目')});bind('savePic',async()=>download(await scene.screenshot(),'frame-'+frameIndex+'.png'));bind('saveReport',()=>download(new Blob([reportHtml()],{type:'text/html;charset=utf-8'}),'比赛分析报告.html'));bind('saveJSON',()=>download(new Blob([JSON.stringify(report(),null,2)],{type:'application/json'}),'frame-analysis.json'))}
 bind('export',exportMenu);
 function muscleInfo(){modal('肌群功能分析','<p>'+esc(muscles[selected][0]+' · '+muscles[selected][1])+'</p><p>'+esc(muscles[selected][2])+'</p><p>在技术识别中标记当前选手的动作区间，即可查看对应的功能候选。僵持区间也可标记稳定与握持。当前无实测 EMG。</p>'+btn('tagRole','标记技术区间'),'MUSCLE FUNCTION');bind('tagRole',technique)}

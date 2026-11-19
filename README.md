@@ -1,6 +1,29 @@
 # Armwrestling Biomechanics Analysis Platform
 Video-locked dual-athlete reconstruction and anatomical analysis for armwrestling.
 
+## 比赛实拍与追踪预览
+
+工作台在 Firefox 中打开一段重新导入的实拍视频。时间轴停在第 106 帧（索引 105），左图显示选手 A 右腕的人工校正，右图按该帧可用的关键点绘制。
+
+![实拍视频、同帧三维估计、视频缩略图及关节运动分析面板](docs/images/workbench.jpg)
+
+以下两幅局部视图使用同一帧（3.670 秒），由工作台的关键点绘制与三维渲染模块分别导出。
+
+| 原视频与双人关键点 | 同一时刻的三维估计 |
+| --- | --- |
+| ![真实腕力比赛上叠加的双人关键点](docs/images/points.jpg) | ![工作台生成的同帧三维骨架与解剖结构](docs/images/scene.jpg) |
+
+蓝色与红色分别表示运动员 A、B。这段样片使用人工关键帧辅助追踪。桌面采用参考几何，单机位深度仍待独立验证。
+
+<details>
+<summary>查看比赛中的 5 个原始画面</summary>
+
+![比赛原片第 0、62、127、217 和 275 帧，按从左到右、从上到下排列](docs/images/sequence.jpg)
+
+镜头移动与双手遮挡可在这些原始画面中直接观察。素材来自 DVIDS，摄影为 Lance Cpl. Alexander Peterson。[原片来源与署名](datasets/SOURCE.md)
+
+</details>
+
 ## 启动工作台
 
 使用 Python 3.11 或 3.12，并安装 FFmpeg 和 ffprobe。首次安装依赖和模型需要联网。
@@ -24,6 +47,27 @@ python build.py
 python scripts/validate_sample.py datasets/bout-analysis.json datasets/bout-heldout.json
 ```
 
-场景测试覆盖二维坐标回投、缺失观测、手部深度、左右手选择以及四点桌面拟合。随附样片的留出验证集包含 5 帧和 32 个人工二维点，已有分析结果匹配 17 个点，中位像素误差 12.49，均方根误差 90.43。漏检和较大的偏差仍需复核。该检查无法验证三维深度。单机位下的肌肉参与是定性解释。
+样片有 296 帧。独立抽查的 5 帧共有 32 个二维标注点。误差按每种方法实际给出预测的点计算，两种方法覆盖的点集不同。
+
+| 处理方式 | 有预测的标注点 | 中位误差 | 均方根误差 |
+| --- | ---: | ---: | ---: |
+| 仅自动追踪 | 8 / 32 | 67.79 px | 68.54 px |
+| 10 帧人工标记辅助追踪 | 23 / 32 | 13.32 px | 45.21 px |
+
+上述数值描述该样片的二维结果。三维深度与肌肉激活尚无独立测量。
+
+## 复现校正与保存流程
+
+导入视频，在「关键帧校正」选择运动员、关节，点击视频上的对应位置。再次打开校正面板，选择「追踪已标记的关节」。在「重建质量 → 查看详情」可查看比赛侧肩、肘、腕的来源与光流起始帧。通过「导出 → 保存完整项目」下载文件，再从「视频与项目 → 打开 .armproject」恢复。已传播的关节校正可在起始帧撤回。
+
+在工作台服务运行时，用第二个终端执行真实浏览器回归测试（需要 Firefox 和 Python Playwright）。
+
+```sh
+python -m pip install playwright
+python -m playwright install firefox
+python tests/browser_workflow.py
+```
+
+该测试重新上传内置实拍视频，在选手 A 的右腕点击一次，检查前后光流结果。随后在新浏览器会话中打开保存的项目，核对原视频字节、逐帧结果、书签和当前帧，检查 PNG 与 JSON 导出，再验证重新分析和撤回校正。
 
 [坐标系、接触约束和已知局限](docs/reconstruction.md)
