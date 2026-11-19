@@ -1,6 +1,20 @@
 # Armwrestling Biomechanics Analysis Platform
 Video-locked dual-athlete reconstruction and anatomical analysis for armwrestling.
 
+## East vs West 实战测试 · Devon Larratt 对 Genadi Kvikvinia
+
+将第 4 回合的一段转播短片重新导入 Firefox 工作台。片长 7.50 秒，共 225 帧。镜头中有裁判，片段中途切换了机位。素材导入前转为方形像素，测试沿用 `c699bb4` 的默认右手比赛分析设置。[短片来源 · Vellentonn / Tenor](https://tenor.com/view/eastvswestarmwrestling-eastvswest-evw-armwrestling-devon-larrat-gif-15033978759601332946)
+
+**自动分析**　视频完整解码，姿态模型和手部模型均已加载；225 帧中没有一帧输出可关联的双人姿态。下图停在 3.000 秒（界面第 91 帧），右侧显示关节数据不足。
+
+![East vs West 第四回合，3.000 秒自动分析未能重建双人姿态](docs/images/evw-r4-auto.jpg)
+
+**一次人工辅助**　在同一帧标出黑衣 Devon 的右肩、右肘、右腕，再双向追踪。第 91–99 帧连续拟合出他的单侧竞赛臂。下图为 3.200 秒（第 97 帧），距人工取点帧已有 6 帧。Genadi 的手臂、双方抓握与肘垫接触仍未重建。
+
+![人工标记后 6 帧的光流结果，右侧仅显示 Devon 的估计竞赛臂](docs/images/evw-r4-assisted.jpg)
+
+在两个未参与追踪的人工抽查帧上，第 85 帧只追到右肩，第 97 帧三个关节均有预测。在原始 498 × 282 编码画幅上，第 97 帧肩、肘、腕与目视标注相差约 3.3、6.8、4.9 像素。这次抽查仅评价二维定位。该片段的双人同步重建验收未通过。
+
 ## 比赛实拍与追踪预览
 
 Firefox 实拍工作台停在第 111 帧（3.670 秒）。左侧是录像与关键点。右侧仅显示可拟合的竞赛臂及参考桌。B 的手掌在这帧缺少可用手部数据。当前尚未实现完整双人身体与抓握仿真。
