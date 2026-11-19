@@ -56,13 +56,15 @@ def norm_seeds(seeds, count):
     return normalized
 
 
-def _walk(images, pts, seeds, backward, progress, limit):
+def _walk(images, pts, seeds, backward, progress, limit, cuts):
     h, w = images.shape[1:]
     tracks = [{} for _ in images]
     seq = range(len(images)-1, -1, -1) if backward else range(len(images))
     previous = None
     active = {}
     for done, i in enumerate(seq):
+        if previous is not None and max(previous, i) in cuts:
+            active = {}
         if previous is not None:
             active = {k: v for k, v in active.items() if abs(pts[i] - pts[v[1]]) <= limit}
             active = flow_step(images[previous], images[i], active)
@@ -88,7 +90,7 @@ def _merge_point(fwd, bwd, manual, i, w, h):
                 source="tracked", seedFrame=seed)
 
 
-def _propagate(path, meta, normalized, limit, progress):
+def _propagate(path, meta, normalized, limit, progress, cuts):
     w, h = decode_size(meta, 640)
     n = len(meta["pts"])
     with tempfile.TemporaryDirectory() as scratch:
@@ -100,8 +102,8 @@ def _propagate(path, meta, normalized, limit, progress):
                 for i, img in enumerate(source):
                     images[i] = img
                     progress(i+1, 3*n)
-            fwd = _walk(images, meta["pts"], normalized, False, lambda d: progress(n+d, 3*n), limit)
-            bwd = _walk(images, meta["pts"], normalized, True, lambda d: progress(2*n+d, 3*n), limit)
+            fwd = _walk(images, meta["pts"], normalized, False, lambda d: progress(n+d, 3*n), limit, cuts)
+            bwd = _walk(images, meta["pts"], normalized, True, lambda d: progress(2*n+d, 3*n), limit, cuts)
         finally:
             del images
     return fwd, bwd, w, h
@@ -127,7 +129,7 @@ def track(path, analysis, seeds, progress=lambda done, total: None):
 
 def _apply_flow(path, analysis, seeds, manual, progress=lambda done, total: None):
     meta = analysis["metadata"]
-    fwd, bwd, w, h = _propagate(path, meta, seeds, 1.1 if manual else 0.4, progress)
+    fwd, bwd, w, h = _propagate(path, meta, seeds, 1.1 if manual else 0.4, progress, set(analysis.get("shotCuts", [])))
     for i, frame in enumerate(analysis["frames"]):
         for key in sorted(fwd[i].keys() | bwd[i].keys() | seeds.get(i, {}).keys()):
             actor, joint = key

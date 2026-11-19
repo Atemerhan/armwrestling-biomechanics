@@ -90,7 +90,7 @@ def run(folder, seeds=None):
         result["metadata"]["filename"] = read(folder/"input.json")["name"]
         write_json(folder/"analysis.json", result)
         q = result["quality"]
-        status = "ready" if result["model"] and q["twoAthleteFrames"] else "partial"
+        status = "ready" if result["model"] and q.get("completeDualArmFrames", q["twoAthleteFrames"]) else "partial"
         state(folder, status, done=q["frameCount"], total=q["frameCount"], warnings=result["warnings"],
               metadata={k:v for k,v in result["metadata"].items() if k != "pts"})
     except Exception as exc:

@@ -41,16 +41,21 @@ class Detector:
     def __init__(self, stack: ExitStack):
         pose_file = Path(os.getenv("ARM_POSE_MODEL", MODEL_DIR / "pose_landmarker_lite.task"))
         hand_file = Path(os.getenv("ARM_HAND_MODEL", MODEL_DIR / "hand_landmarker.task"))
-        if not pose_file.is_file():
-            raise FileNotFoundError("未安装姿态权重 pose_landmarker_lite.task")
+        multi_file = Path(os.getenv("ARM_MULTI_MODEL", MODEL_DIR / "rtmo-s.onnx"))
+        self.multi = None
+        if multi_file.is_file() and (os.getenv("ARM_MULTI_MODEL") or not os.getenv("ARM_POSE_MODEL")):
+            from .multipose import MultiPose
+            self.multi = MultiPose(multi_file)
+        if not self.multi and not pose_file.is_file():
+            raise FileNotFoundError("请运行 python -m backend.fetch_models 下载本地姿态权重")
         import mediapipe as mp
         from mediapipe.tasks import python
         from mediapipe.tasks.python import vision
         self.mp = mp
-        # IMAGE mode avoids carrying temporal predictions across cuts. All PTS are retained.
-        self.pose = stack.enter_context(vision.PoseLandmarker.create_from_options(
-            vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(pose_file)),
-                                         num_poses=3, running_mode=vision.RunningMode.IMAGE)))
+        if not self.multi:
+            self.pose = stack.enter_context(vision.PoseLandmarker.create_from_options(
+                vision.PoseLandmarkerOptions(base_options=python.BaseOptions(model_asset_path=str(pose_file)),
+                                             num_poses=3, running_mode=vision.RunningMode.IMAGE)))
         self.hand = None
         self.hand_error = None
         if hand_file.is_file():
@@ -60,13 +65,18 @@ class Detector:
                                                  num_hands=4, running_mode=vision.RunningMode.IMAGE)))
             except (ValueError, RuntimeError, OSError) as exc:
                 self.hand_error = str(exc)
-        self.provenance = {"name": "MediaPipe Tasks", "package": importlib.metadata.version("mediapipe"),
-                           "poseSHA256": sha256(pose_file), "handSHA256": sha256(hand_file) if self.hand else None,
+        self.provenance = {"name": "RTMO-S / ONNX Runtime" if self.multi else "MediaPipe Tasks",
+                           "package": importlib.metadata.version("onnxruntime" if self.multi else "mediapipe"),
+                           "poseSHA256": sha256(multi_file if self.multi else pose_file), "handSHA256": sha256(hand_file) if self.hand else None,
                            "handStatus": "ready" if self.hand else (self.hand_error or "missing")}
 
 
     def detect(self, rgb):
         image = self.mp.Image(image_format=self.mp.ImageFormat.SRGB, data=rgb)
+        if self.multi:
+            candidates = self.multi.detect(rgb)
+            hands = self.hand.detect(image).hand_landmarks if self.hand and candidates else []
+            return candidates, hands
         poses = self.pose.detect(image).pose_landmarks
         candidates = []
         for landmarks in poses:

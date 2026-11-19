@@ -70,6 +70,10 @@ def walk(poses, pts, anchors, colors, aspect, indices):
 
 def assign_sequence(poses, pts, colors, hand, aspect):
     anchors = [pair_anchor(p, hand + "Wrist", aspect) for p in poses]
+    return follow_anchors(poses, pts, colors, anchors, aspect)
+
+
+def follow_anchors(poses, pts, colors, anchors, aspect):
     forward = walk(poses, pts, anchors, colors, aspect, range(len(pts)))
     backward = walk(poses, pts, anchors, colors, aspect, reversed(range(len(pts))))
     assignments = []
@@ -105,3 +109,60 @@ def shirt_color(rgb, pose):
     if len(samples) < 8:
         return None
     return np.median(samples, axis=0).tolist()
+
+
+def opposed_pair(people, hand, aspect):
+    """Require two distinct elbows and forearms directed toward a common grip."""
+    pool = []
+    for i, p in enumerate(people):
+        if not all(k in p for k in ("leftShoulder", "rightShoulder", hand+"Elbow", hand+"Wrist")):
+            continue
+        center = (p["leftShoulder"]["x"] + p["rightShoulder"]["x"]) / 2
+        pool.append((center, i, p[hand+"Elbow"], p[hand+"Wrist"]))
+    pairs = []
+    for (left, a, elbow, wrist), (right, b, other_elbow, other_wrist) in combinations(sorted(pool), 2):
+        span = right - left
+        grip = (wrist["x"] + other_wrist["x"]) / 2
+        if (span < .09 or not left < grip < right or other_elbow["x"] - elbow["x"] < .055
+                or wrist["x"] <= elbow["x"] + .006 or other_wrist["x"] >= other_elbow["x"] - .006
+                or abs(elbow["y"] - other_elbow["y"]) / aspect > .55 * span):
+            continue
+        gap = distance(wrist, other_wrist, aspect) / span
+        if gap < .38:
+            pairs.append((gap, a, b))
+    pairs.sort()
+    if not pairs or (len(pairs) > 1 and pairs[1][0] - pairs[0][0] < .12):
+        return {}
+    return dict(zip(("A", "B"), pairs[0][1:]))
+
+
+def assign_shots(poses, pts, colors, hand, aspect, cuts):
+    # Screen order is local to a shot. Require consistent clothing evidence before
+    # carrying athlete names across a cut, including reverse-angle broadcasts.
+    result = [{} for _ in pts]
+    reference = None
+    for start, end in zip([0, *cuts], [*cuts, len(pts)]):
+        rows, shirts = poses[start:end], colors[start:end]
+        anchors = [opposed_pair(p, hand, aspect) for p in rows]
+        samples = [[], []]
+        for pair, palette in zip(anchors, shirts):
+            if pair and all(palette[j] is not None for j in pair.values()):
+                for group, who in zip(samples, ("A", "B")):
+                    rgb = palette[pair[who]]
+                    group.append([c / max(1, sum(rgb)) for c in rgb])
+        if min(map(len, samples)) < 3:
+            continue
+        signature = [[median(channel) for channel in zip(*group)] for group in samples]
+        swap = False
+        if reference is None:
+            reference = signature
+        else:
+            direct, reverse = [sum(math.dist(a, b) for a, b in zip(reference, order))
+                               for order in (signature, signature[::-1])]
+            if abs(direct - reverse) < .12 or min(direct, reverse) > .55:
+                continue
+            swap = reverse < direct
+        if swap:
+            anchors = [{"A": p["B"], "B": p["A"]} if p else {} for p in anchors]
+        result[start:end] = follow_anchors(rows, pts[start:end], shirts, anchors, aspect)
+    return result

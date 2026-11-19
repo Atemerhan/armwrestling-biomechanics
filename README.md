@@ -3,6 +3,21 @@ Video-locked dual-athlete reconstruction and anatomical analysis for armwrestlin
 
 ## East vs West 实战测试 · Devon Larratt 对 Genadi Kvikvinia
 
+新版用本地 RTMO-S 重新分析同一段第 4 回合转播。经 Firefox 工作台导入，全程自动处理 225 帧。下图停在 3.000 秒（第 91 帧）。切镜后德文在画面左侧，仍保留 B 身份。左图标出肩、肘、腕，右图是工作台用这些点拟合的竞赛臂。
+
+![第 91 帧原片关键点与两条竞赛臂的自动拟合，未使用人工标记](docs/images/evw-r4-rtmo.jpg)
+
+| 全片逐帧统计 | 帧数 |
+| --- | ---: |
+| 模型直接给出双方全部 6 个肩肘腕点 | 46 / 225 |
+| 允许短时光流补点后，双方 6 点齐全 | 62 / 225 |
+| 双方同时通过长度约束并显示竞赛臂 | 54 / 225（24.0%） |
+
+连续显示双臂最长为 19 帧（第 90–108 帧）。与先前留存的德文第 91 帧目视标注相比，右肩、右肘、右腕分别相差 3.4、4.2、8.2 像素，按原始 498 × 282 画幅计算。抓握接触、肘垫位置与实际三维深度尚待验证。片段来自 [Vellentonn / Tenor](https://tenor.com/view/eastvswestarmwrestling-eastvswest-evw-armwrestling-devon-larrat-gif-15033978759601332946)。
+
+<details>
+<summary>同一帧的旧版结果与人工辅助对照</summary>
+
 将第 4 回合的一段转播短片重新导入 Firefox 工作台。片长 7.50 秒，共 225 帧。镜头中有裁判，片段中途切换了机位。素材导入前转为方形像素，测试沿用 `c699bb4` 的默认右手比赛分析设置。[短片来源 · Vellentonn / Tenor](https://tenor.com/view/eastvswestarmwrestling-eastvswest-evw-armwrestling-devon-larrat-gif-15033978759601332946)
 
 **自动分析**　视频完整解码，姿态模型和手部模型均已加载；225 帧中没有一帧输出可关联的双人姿态。下图停在 3.000 秒（界面第 91 帧），右侧显示关节数据不足。
@@ -14,6 +29,8 @@ Video-locked dual-athlete reconstruction and anatomical analysis for armwrestlin
 ![人工标记后 6 帧的光流结果，右侧仅显示 Devon 的估计竞赛臂](docs/images/evw-r4-assisted.jpg)
 
 在两个未参与追踪的人工抽查帧上，第 85 帧只追到右肩，第 97 帧三个关节均有预测。在原始 498 × 282 编码画幅上，第 97 帧肩、肘、腕与目视标注相差约 3.3、6.8、4.9 像素。这次抽查仅评价二维定位。该片段的双人同步重建验收未通过。
+
+</details>
 
 ## 比赛实拍与追踪预览
 
@@ -51,6 +68,8 @@ python scripts/prepare_browser_models.py
 python run.py
 ```
 
+本地服务使用 RTMO-S 多人姿态模型（权重 37.8 MiB），按两条前臂的位置选择参赛者。遇到明显切镜时终止光流，再用衣着颜色核对身份。模型安装时下载并校验 SHA-256，浏览器静态模式沿用 MediaPipe Lite。仅需轻量模型的新安装可运行 `python -m backend.fetch_models --lite`。
+
 Windows PowerShell 中使用 `.venv\Scripts\Activate.ps1` 激活环境。浏览器打开 http://127.0.0.1:8765 。内置实拍样片的来源和授权见 [datasets/SOURCE.md](datasets/SOURCE.md)。用户上传的录像、分析任务和下载的模型保存在本机。
 
 ## 验证当前版本
@@ -58,14 +77,18 @@ Windows PowerShell 中使用 `.venv\Scripts\Activate.ps1` 激活环境。浏览�
 ```sh
 npm test
 python build.py
+python -m unittest discover -s tests
+python -m backend.pipeline datasets/bout.mp4 --output auto.json
+python scripts/validate_sample.py auto.json datasets/bout-heldout.json
 python scripts/validate_sample.py datasets/bout-analysis.json datasets/bout-heldout.json
 ```
 
-样片有 296 帧。独立抽查的 5 帧共有 32 个二维标注点。误差按每种方法实际给出预测的点计算，两种方法覆盖的点集不同。
+样片有 296 帧。独立抽查的 5 帧共有 32 个二维标注点。误差按每种方法实际给出预测的点计算，各方法覆盖的点集不同。
 
 | 处理方式 | 有预测的标注点 | 中位误差 | 均方根误差 |
 | --- | ---: | ---: | ---: |
-| 仅自动追踪 | 8 / 32 | 67.79 px | 68.54 px |
+| RTMO-S 自动追踪 | 27 / 32 | 17.59 px | 22.47 px |
+| 旧版自动追踪 | 8 / 32 | 67.79 px | 68.54 px |
 | 10 帧人工标记辅助追踪 | 23 / 32 | 13.32 px | 45.21 px |
 
 上述数值描述该样片的二维结果。三维深度与肌肉激活尚无独立测量。

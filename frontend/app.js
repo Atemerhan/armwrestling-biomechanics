@@ -34,7 +34,11 @@ function quality(){
  $('quality').innerHTML='<b>'+icon('shield-check',13)+' 重建质量</b><span><i class="dot"></i> '+(v.readyState>=2?'已解码':'等候解码')+'</span><span>'+esc(busy||('竞赛侧关键点 '+count+' / 6'))+'</span><span>模型深度 '+q.modelDepth+' 点</span><span>平面估计 '+q.planar+' 点</span><span>独立回投误差 —</span><button class="bare" id="qualityMore">查看详情 ↗</button>';
  bind('qualityMore',qualityDialog)
 }
-function qualityDialog(){const q=scene.quality();modal('重建质量与证据','<p>'+esc(s.name)+'</p><p>时间来源　'+esc(s.data?.metadata.timestampSource||'仅浏览器播放时钟')+'<br>模型　'+esc(s.data?.model?.name||'未运行')+'<br>图谱　'+esc(q.anatomy)+'<br>当前帧人工点　'+q.manual+'<br>桌角拟合 RMS　'+fmt(q.tableResidualPx)+' px<br>人体独立回投误差　未知<br>接触约束　'+esc(q.contact.state)+'</p>'+evidenceTable(stateFor(s.data,t,s.edits),s.hand)+'<p>模型二维点和深度均为估计。人工点表示操作者在影像中标定的位置，光流点来自相邻画面跟踪，起点可以是人工点或模型点。单机位深度与个体肌腱形变仍待验证。</p><p>'+esc(s.data?.warnings?.join('；')||'')+'</p>','RECONSTRUCTION QUALITY')}
+function qualityDialog(){
+ const q=scene.quality(), summary=s.data?.quality;
+ const armCoverage=[summary?.directDualArmFrames,summary?.completeDualArmFrames,summary?.frameCount].every(Number.isInteger) && s.hand===s.data.hand
+   ? '<br>整段双臂六点齐全　'+summary.completeDualArmFrames+' / '+summary.frameCount+' 帧（其中 '+summary.directDualArmFrames+' 帧六点均来自模型）' : '';
+ modal('重建质量与证据','<p>'+esc(s.name)+'</p><p>时间来源　'+esc(s.data?.metadata.timestampSource||'仅浏览器播放时钟')+'<br>模型　'+esc(s.data?.model?.name||'未运行')+armCoverage+'<br>图谱　'+esc(q.anatomy)+'<br>当前帧人工点　'+q.manual+'<br>桌角拟合 RMS　'+fmt(q.tableResidualPx)+' px<br>人体独立回投误差　未知<br>接触约束　'+esc(q.contact.state)+'</p>'+evidenceTable(stateFor(s.data,t,s.edits),s.hand)+'<p>模型二维点和深度均为估计。人工点表示操作者在影像中标定的位置，光流点来自相邻画面跟踪，起点可以是人工点或模型点。单机位深度与个体肌腱形变仍待验证。</p><p>'+esc(s.data?.warnings?.join('；')||'')+'</p>','RECONSTRUCTION QUALITY')}
 function updateAtlas(){
  const r=atlas.getBoundingClientRect();atlas.width=Math.max(1,r.width*2);atlas.height=Math.max(1,r.height*2);
  drawMuscleStudy(atlas.getContext('2d'),scene,selected,{yaw:atlasYaw,pitch:.2});$('atlasTag').textContent='图谱参考姿态';$('muscleEN').textContent=muscles[selected]?.[1]||selected
