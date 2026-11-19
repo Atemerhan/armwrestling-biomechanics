@@ -1,3 +1,4 @@
+import {fitArm,depthSeparation} from './arm-fit.js';
 // Weak-perspective reconstruction in image-width units. +x is screen right,
 // +y is upward, and +z faces the source camera. No metric scale is assumed.
 const TAU = Math.PI * 2;
@@ -156,6 +157,7 @@ function tableGeometry() {
 }
 
 const TABLE=tableGeometry();
+
 const TABLE_CORNERS=[[-.725,.445],[.725,.445],[.725,-.445],[-.725,-.445]];
 const TABLE_SURFACE=-.078;
 
@@ -313,12 +315,37 @@ function paint(ctx,faces,projection,alpha){
   }
   ctx.restore();
 }
+// Opaque scene rendering for the software fallback and PNG export. Long tabletop
+// triangles can straddle a whole arm, so sorting faces by their centroid is insufficient.
+export function paintDepth(ctx,faces,projection){
+  const {width:w,height:h}=ctx.canvas;
+  const image=ctx.getImageData(0,0,w,h),depth=new Float32Array(w*h).fill(-Infinity);
+  for(const face of faces){
+    const [a,b,c]=face.points.map(projection);
+    const dx=b[0]-a[0],dy=b[1]-a[1],ex=c[0]-a[0],ey=c[1]-a[1];
+    const area=dx*ey-dy*ex;
+    if(Math.abs(area)<1e-8)continue;
+    const x0=Math.max(0,Math.floor(Math.min(a[0],b[0],c[0]))),x1=Math.min(w-1,Math.ceil(Math.max(a[0],b[0],c[0])));
+    const y0=Math.max(0,Math.floor(Math.min(a[1],b[1],c[1]))),y1=Math.min(h-1,Math.ceil(Math.max(a[1],b[1],c[1])));
+    const color=shade(face).map(v=>Math.round(v*255));
+    for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){
+      const px=x+.5-a[0],py=y+.5-a[1];
+      const u=(px*ey-py*ex)/area,v=(dx*py-dy*px)/area;
+      if(u<0||v<0||u+v>1)continue;
+      const z=a[2]+u*(b[2]-a[2])+v*(c[2]-a[2]),i=y*w+x;
+      if(z<depth[i])continue;
+      depth[i]=z;
+      image.data[i*4]=color[0];image.data[i*4+1]=color[1];image.data[i*4+2]=color[2];image.data[i*4+3]=255;
+    }
+  }
+  ctx.putImageData(image,0,0);
+}
 function raster(canvas) {
   const ctx=canvas.getContext('2d');if(!ctx)throw new Error('3D canvas unavailable');
   let faces=[];
-  return {update(f){faces=f;},render(c){ctx.fillStyle='#0c151c';ctx.fillRect(0,0,c.w,c.h);paint(ctx,faces,p=>screen(p,c),1);},dispose(){}};
+  return {update(f){faces=f;},render(c){ctx.fillStyle='#0c151c';ctx.fillRect(0,0,c.w,c.h);paintDepth(ctx,faces,p=>screen(p,c));},dispose(){}};
 }
-const views={iso:[-.47,.34],video:[0,0],side:[Math.PI/2,.05],top:[0,Math.PI/2-.01]};
+const views={iso:[.30,.19],video:[0,0],side:[Math.PI/2,.05],top:[0,Math.PI/2-.01]};
 
 export class ArmScene {
   constructor(canvas){
@@ -337,7 +364,7 @@ export class ArmScene {
     }).catch(e=>{this.anatomyStatus='unavailable';this.anatomyError=String(e);});
   }
   setFrame(raw={},options={}){
-    this.frame=reconstructFrame(raw,options);this.roles=options.roles??{};
+    this.lengths=options.lengths;this.frame=reconstructFrame(raw,options);this.roles=options.roles??{};
     const key=JSON.stringify([this.frame.aspect,options.table??null]);
     if(key!==this.tableKey){
       this.tableKey=key;this.tableFit=fitTable(options.table,this.frame.aspect);
@@ -353,16 +380,51 @@ export class ArmScene {
   }
   resetView(){this.setView('iso');}
   applyFrame(){
-    const faces=[];
+    const byActor={A:[],B:[]}, elbows=[];
+    this.fitted=[];
     for(const id of ['A','B']){
-      const joints=this.frame.athletes[id];
-      if(this.layers.bones) faces.push(...bones(joints,id));
-      if(this.anatomy && Object.keys(joints).length){
-        const named={...joints};
-        for(const [k,v] of Object.entries(joints)) named[snake(k)]=v;
-        const layers={...this.layers},selection=this.selected.athlete===id?this.selected.id:null;
-        const tris=this.anatomy.buildAnatomy(named,{hand:this.frame.hand,layers,athlete:id,selectedMuscle:selection,roles:this.roles[id]??{}});
-        for(const f of tris||[]) if(f.points?.length===3)faces.push({...f,athlete:id});
+      const hand=this.frame.hand;
+      const arm=fitArm(this.frame.athletes[id],hand,this.lengths?.[id],id);
+      if(!arm)continue;
+      this.fitted.push(id);
+      elbows.push(arm[hand+'Elbow']);
+      const faces=byActor[id];
+      if(this.layers.bones)faces.push(...bones(arm,id));
+      if(this.anatomy)faces.push(...this.anatomy.buildAnatomy(arm,{
+        hand,layers:this.layers,athlete:id,roles:this.roles[id],
+        selectedMuscle:this.selected.athlete===id?this.selected.id:null
+      }).map(f=>({...f,athlete:id})));
+    }
+    this.depthOffset=depthSeparation(byActor.A,byActor.B);
+    if(this.depthOffset){
+      // Atlas vertices are shared by adjacent faces. Shift each vertex once.
+      for(const p of new Set(byActor.B.flatMap(f=>f.points)))p.z-=this.depthOffset;
+    }
+    const faces=[...byActor.A,...byActor.B];
+    this.tableFaces=[];
+    this.tableState='肘点不足 · 桌面位置未知';
+    if(this.tableFit){
+      // The manually fitted table and the arms have independent depth origins.
+      // Only display their composition when separated along the tabletop normal.
+      const xf=this.tableFit.transform, base=xf(V(0,0,0)),normal=unit(minus(xf(V(0,1,0)),base));
+      const height=p=>p.x*normal.x+p.y*normal.y+p.z*normal.z;
+      const table=TABLE.map(f=>({...f,points:f.points.map(xf)}));
+      const top=Math.max(...table.flatMap(f=>f.points.map(height)));
+      const bottom=faces.reduce((v,f)=>Math.min(v,...f.points.map(height)),Infinity);
+      if(bottom>=top){this.tableFaces=table;this.tableState='人工桌角 · 接触未验证'}
+      else this.tableState='桌面与手臂位置冲突 · 请复核标定';
+    }else if(elbows.length===2 && faces.length){
+      const [a,b]=elbows,dx=b.x-a.x,dz=b.z-this.depthOffset-a.z;
+      const scale=Math.hypot(dx,dz)/Math.hypot(.44,.16);
+      if(scale>.1 && scale<4){
+        const yaw=Math.atan2(dz,dx)-Math.atan2(.16,.44),c=Math.cos(yaw),s=Math.sin(yaw);
+        const y0=Math.min(a.y,b.y)-scale*(-.10+.050+.057/2);
+        this.tableFaces=TABLE.map(f=>({...f,points:f.points.map(p=>V(
+          (a.x+b.x)/2+scale*(c*p.x-s*p.z),y0+scale*p.y,
+          (a.z+b.z-this.depthOffset)/2+scale*(s*p.x+c*p.z)))}));
+        const clearance=depthSeparation(faces,this.tableFaces,'y');
+        for(const f of this.tableFaces)for(const p of f.points)p.y-=clearance;
+        this.tableState='参考桌 · 未测肘垫接触';
       }
     }
     this.subjectFaces=faces;this.renderer.update([...this.tableFaces,...faces]);this.draw();
@@ -430,7 +492,7 @@ export class ArmScene {
   }
   quality(){
     const {modelDepth,planar,manual,contact}=this.frame;
-    return {modelDepth,planar,manual,contact,table:this.tableFit?'manual-four-corner-fit':'uncalibrated-reference',tableResidualPx:this.tableFit?.residualPx??null,anatomy:this.anatomyStatus,
+    return {modelDepth,planar,manual,contact:{...contact,state:contact.state==='annotated-depth-alignment'?'已标注抓握 · 表面接触未求解':contact.state},fitted:this.fitted,depthOffset:this.depthOffset,table:this.tableState,tableResidualPx:this.tableFit?.residualPx??null,anatomy:this.anatomyStatus,
       reprojectionErrorPx:null,reason:'same-image weak-perspective lift; independent fit unavailable'};
   }
   async screenshot(width=1920,height=1080){
@@ -438,7 +500,7 @@ export class ArmScene {
     const canvas=document.createElement('canvas');canvas.width=width;canvas.height=height;
     const ctx=canvas.getContext('2d');ctx.fillStyle='#0c151c';ctx.fillRect(0,0,width,height);
     const factor=width/Math.max(this.canvas.width,1),v={...this.view,panX:this.view.panX*factor,panY:this.view.panY*factor};
-    const cam=camera(v,width,height,this.frame.aspect);paint(ctx,[...this.tableFaces,...this.subjectFaces],p=>screen(p,cam),1);
+    const cam=camera(v,width,height,this.frame.aspect);paintDepth(ctx,[...this.tableFaces,...this.subjectFaces],p=>screen(p,cam));
     return new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(new Error('截图失败')),'image/png'));
   }
   dispose(){this.dead=true;this.events.abort();this.resizeObserver?.disconnect();this.renderer.dispose();}

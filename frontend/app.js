@@ -1,3 +1,4 @@
+import {armLengths} from './arm-fit.js';
 import {ArmScene,drawMuscleStudy,drawReprojection,fitTable} from './scene.js';
 import {icon} from './icons.js';
 import {clock,indexAt,frameAt,stateFor,roles,muscles,techniques,stages,annotationAt,escaped as esc} from './metrics.js';
@@ -38,6 +39,7 @@ function updateAtlas(){
  const r=atlas.getBoundingClientRect();atlas.width=Math.max(1,r.width*2);atlas.height=Math.max(1,r.height*2);
  drawMuscleStudy(atlas.getContext('2d'),scene,selected,{yaw:atlasYaw,pitch:.2});$('atlasTag').textContent='图谱参考姿态';$('muscleEN').textContent=muscles[selected]?.[1]||selected
 }
+let lengthData,lengthHand,lengths;
 function redraw(time=t,force=true){
  t=Math.max(0,Math.min(Number.isFinite(time)?time:0,v.duration||Infinity));
  const m=s.data?.metadata,aspect=(m?.width||v.videoWidth||16)/(m?.height||v.videoHeight||9);
@@ -46,11 +48,14 @@ function redraw(time=t,force=true){
  if(!force&&same)return;
  const a=stateFor(s.data,t,s.edits),role=phaseRoles(),roleColors={A:{},B:{}};
  for(const id of ['A','B'])for(const [k,r] of Object.entries(role[id]))roleColors[id][k]=r.includes('稳定')?'#ffd270':r.includes('协同')?'#ef9569':'#eb726a';
- scene.setFrame(a,{aspect,hand:s.hand,roles:roleColors,contact:s.grips[index],table:s.tables[index]});
+ if(lengthData!==s.data||lengthHand!==s.hand){lengths=armLengths(s.data,s.hand);lengthData=s.data;lengthHand=s.hand}
+ scene.setFrame(a,{aspect,lengths,hand:s.hand,roles:roleColors,contact:s.grips[index],table:s.tables[index]});
  const c=$('overlay'),ctx=c.getContext('2d');ctx.clearRect(0,0,c.width,c.height);
  if(mode==='projection')drawReprojection(ctx,scene,{alpha:.52});
  if(mode==='points'&&visibleNames)overlayPoints(ctx,a,aspect,s.hand);
- $('sceneHint').textContent=(s.tables[index]?'人工桌角':'参考桌 · 未标定')+'  /  '+(scene.quality().modelDepth?'单目深度估计':scene.quality().planar?'二维点平面重建':'此帧无姿态');
+ const q=scene.quality();
+ $('sceneHint').textContent=(q.fitted.length?q.fitted.join(' / ')+' 竞赛臂 · 约束估计':'肩肘腕数据不足 · 无可用臂链')+' ｜ '+q.table;
+
  $('angles').innerHTML=angleTable(a,s.hand,aspect);$('roles').innerHTML=roleTable(role);
  drawChart(s.data,t,s.edits,s.hand,$('trend').value);quality();
  const nextThumb=indexAt(thumbs.map(x=>x.t),t);

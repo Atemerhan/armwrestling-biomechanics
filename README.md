@@ -3,7 +3,7 @@ Video-locked dual-athlete reconstruction and anatomical analysis for armwrestlin
 
 ## 比赛实拍与追踪预览
 
-工作台在 Firefox 中打开一段重新导入的实拍视频。时间轴停在第 106 帧（索引 105），左图显示选手 A 右腕的人工校正，右图按该帧可用的关键点绘制。
+Firefox 实拍工作台停在第 111 帧（3.670 秒）。左侧是录像与关键点。右侧仅显示可拟合的竞赛臂及参考桌。B 的手掌在这帧缺少可用手部数据。当前尚未实现完整双人身体与抓握仿真。
 
 ![实拍视频、同帧三维估计、视频缩略图及关节运动分析面板](docs/images/workbench.jpg)
 

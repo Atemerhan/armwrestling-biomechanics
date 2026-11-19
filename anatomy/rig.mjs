@@ -154,9 +154,12 @@ export function buildAnatomy(joints,options={}) {
   const maps=transforms(getPose(joints,side),side);
   const output=[];
   for (const part of atlas.structures) {
+    // Finger flexors span the wrist; without a palm transform their distal
+    // geometry would be rigidly projected beyond the observed forearm.
+    if(part.group==="fingerFlexors" && !maps.palm)continue;
     const selected=selectedMuscle===part.group;
     if (!maps[part.segment] || !(layers[part.layer] || (selected && (layers.muscles || layers.deep)))) continue;
-    const color=selected ? "#ffd285" : roles[part.group] || palette[part.layer];
+    const color=selected ? "#ffd285" : roles[part.group] || (part.layer==="muscles" && options.athlete==="A" ? "#708fa3" : palette[part.layer]);
     const vertices=part.vertices.map(v=>point(deform(part,v,maps)));
     output.push(...triangles(part,vertices,color));
   }
