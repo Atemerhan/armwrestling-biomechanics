@@ -1,6 +1,24 @@
 # Armwrestling Biomechanics Analysis Platform
 Video-locked dual-athlete reconstruction and anatomical analysis for armwrestling.
 
+## 双肘垫传感器桌仿真
+
+下载离线 HTML，用浏览器打开即可播放或逐样本检查。工作台底部也有「打开传感器桌仿真」入口。选择 A 或 B 侧，可比较垫内拖肘、整臂离垫、垫内靠边、肘尖越界但前臂留垫四种动作。界面显示两块肘垫各四路载荷、竖向合力、受力中心和事件持续时间，可导出 CSV。三维视图可切换整桌、俯视和肘垫分层。[下载离线仿真](https://github.com/Atemerhan/armwrestling-biomechanics/raw/refs/heads/main/docs/smart-table/smart-table.html) · [OpenSCAD 装配模型](docs/smart-table/smart-arm-table.scad)
+
+![模拟 A 侧整臂离垫，B 侧仍承重，曲线上可见 160 毫秒的卸载区间](docs/smart-table/simulation.jpg)
+
+**桌体与测量。** 站式桌面 914 × 660 mm，高 1016 mm，泡棉肘垫 178 × 178 × 51 mm；这些基准尺寸取自 WAF 设备规则第 2 节。每块肘垫的泡棉下设浮动板，四个测力点将竖向载荷传给固定底座，组件嵌入桌面凹槽。打开 SCAD 文件，把 `explode = 0` 改为 `1` 可展开装配。结构尺寸与受力模型为概念设计，制造前仍需设计固定件、侧向导向、过载保护，并验证强度与标定。[WAF 2026 规则原文](https://www.waf-armwrestling.com/wp-content/uploads/2026/10/2026-WAF-Rules.pdf)
+
+**仿真复核。** 每段 5 秒，按 200 Hz 生成 1,000 组双人读数。四个支点位于垫中心的 (±78, ±78) mm，顺序为左下、右下、右上、左上（各垫局部坐标）。模拟器按双线性权重分配竖向力，并加入确定性小幅扰动。四路之和给出合力，支反力的一阶矩除以合力给出受力中心。总载荷低于 6 N 连续 8 个样本提示疑似离垫，此时不输出受力中心；任一坐标绝对值达到 62 mm 连续 20 个样本提示边缘受力。阈值仅用于演示。
+
+| 预设动作 | 仿真结果 |
+| --- | --- |
+| 垫内拖肘 | 受力中心移动，无事件 |
+| 整臂离垫 | 2.000–2.160 s 卸载，2.035 s 确认提示，记录 160 ms |
+| 垫内靠边 / 肘尖越界但前臂留垫 | 稳定段的预设肘尖分别在中心外 73 / 99 mm，垫边在 89 mm。两种情况的四路载荷逐样本相同，均只提示边缘受力 |
+
+紫圈和“预设肘尖”显示模拟输入，事件检测仅使用载荷。越界复核需要独立的肘尖位置观测。现阶段没有接入实物、录像或 EVW 选手数据。运行 `node --test tests/smart-table.test.mjs` 复核上述情形，运行 `node scripts/export_smart_table.mjs` 重新生成离线页面和 CAD 文件。
+
 ## EVW 27 第 4 回合实测 · Devon Larratt 对 Ibragim Sagov
 
 **右手赛，2026-10-24。** 转播记分牌显示第 4 回合，德文以 2–1 领先。测试取自用户提供的赛事录屏 **00:00.000 至 00:06.000**（结束时刻不含），涵盖裁判整理握手到双方发力的连续正面镜头。主画面左边是萨格夫（A），右边是德文（B）。时间码以录屏起点为零，尚未定位到全场视频的绝对时间。[官方全场视频](https://www.youtube.com/watch?v=Psa9fXADTag)

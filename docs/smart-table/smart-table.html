@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>传感器腕力桌 · 仿真台</title><style>*{box-sizing:border-box}body{margin:0;background:#edf1ee;color:#1a3037;font:15px Inter,"Noto Sans CJK SC",system-ui,sans-serif}main{max-width:1280px;margin:auto;padding:30px clamp(12px,3vw,42px)}header,.bar,.controls,#views,.line,.numbers,.footrow{display:flex;align-items:center;gap:12px}header,.bar,.line,.footrow{justify-content:space-between}header{padding-bottom:22px}h1,h2,p{margin:0}h1{font-size:clamp(28px,4vw,44px);letter-spacing:-.05em;line-height:1.2}header small{font:700 11px monospace;letter-spacing:.19em;color:#077a70}header p,.legend,footer,.caption{color:#53696b;font-size:13px}header p{margin-top:7px}button,select{font:inherit;color:inherit;background:white;border:1px solid #becbc6;border-radius:6px;padding:7px 12px;cursor:pointer}button:hover,select:hover{border-color:#187d76}button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #118d82}button[aria-pressed=true],#play{background:#155951;color:white;border-color:#155951}#play{min-width:72px}.controls{background:#dfe7e2;padding:12px 15px;border-radius:9px;margin-bottom:16px}.controls label{display:grid;gap:4px;font-size:12px}.controls select{font-size:14px}.time{flex:1;min-width:110px}.time>span{display:flex;justify-content:space-between}input{width:100%;accent-color:#14796f}output,.value,.bar small,.cell,.event{font-variant-numeric:tabular-nums}.columns,.bottom{display:grid;grid-template-columns:1.65fr 1fr;gap:14px}.bottom{margin-top:14px}section.viewer,section.readings,.bottom>section{background:#fbfcf9;border:1px solid #cbd5cf;border-radius:12px;overflow:hidden}.bar{min-height:52px;padding:10px 16px;border-bottom:1px solid #dae2dd}.bar h2{font-size:17px;letter-spacing:-.03em}.bar small{font-size:12px;color:#50636b}#views{gap:4px}#views button,.bar #csv{font-size:12px;padding:5px 8px}.viewer{display:flex;flex-direction:column}.viewer .caption{margin-top:auto}.caption,.legend{padding:10px 16px}.caption{background:#e7efeb}#scene,#plot{width:100%;display:block}#scene{height:335px;background:#e7efeb}#plot{height:145px}.pad{padding:13px 16px 8px}.pad+.pad{border-top:1px solid #dce5df}.who{border-left:5px solid var(--c);padding-left:9px;font-weight:700}.state{color:#375754;font-size:12px}.numbers{margin-top:8px;justify-content:space-between}.value{font-size:31px;letter-spacing:-.06em;font-weight:650}.value span{font-size:14px;color:#53696b;letter-spacing:0}.mini{width:86px;height:64px}.cells{display:flex;gap:5px;flex-wrap:wrap}.cell{background:#eaf0ed;padding:3px 5px;border-radius:4px;font-size:11px}.xy{font:12px monospace;color:#425d5f}.legend{font-size:12px}.event{display:block;text-align:left;width:100%;font-size:13px;margin:4px 0}.empty{font-size:13px;color:#52696c}.log #events{padding:12px 16px}footer{margin-top:16px}canvas{touch-action:pan-y}@media(max-width:760px){main{padding:15px 10px}.columns,.bottom{grid-template-columns:1fr}.controls{flex-wrap:wrap;gap:8px}.time{flex-basis:100%}#scene{height:310px}.bar{padding:10px 12px}.controls select{max-width:180px}.legend{padding-top:2px}h1{font-size:30px}}
+</style></head>
+<body><main><header><div><small>ARM TABLE LAB</small><h1>传感器腕力桌</h1><p>双肘垫载荷与接触监测 · 数值仿真</p></div><button id="cad">下载三维 CAD</button></header>
+<section class="controls"><label>动作场景<select id="scenario"></select></label><label>动作侧<select id="side"><option>A</option><option>B</option></select></label><button id="play">播放</button><label class="time"><span>回放时间 <output id="clock"></output></span><input id="time" type="range" min="0" max="999" step="1" aria-label="回放时间"></label></section>
+<div class="columns"><section class="viewer"><div class="bar"><h2>桌体装配</h2><div id="views"><button data-view="iso" aria-pressed="true">整桌</button><button data-view="top" aria-pressed="false">俯视</button><button data-view="layers" aria-pressed="false">肘垫分层</button></div></div><canvas id="scene" aria-label="比赛桌装配与仿真载荷中心"></canvas><div class="caption" id="caption"></div></section>
+<section class="readings"><div class="bar"><h2>肘垫读数</h2><small>200 Hz</small></div><div id="pads"></div><div class="legend">四角竖向载荷（N） · 十字标记为受力中心</div></section></div>
+<div class="bottom"><section class="trace"><div class="bar"><h2>竖向合力</h2><small>牛顿 / 秒</small></div><canvas id="plot" aria-label="双方肘垫五秒合力曲线"></canvas></section><section class="log"><div class="bar"><h2>事件记录</h2><button id="csv">导出 CSV</button></div><div id="events"></div><p id="truth" class="legend"></p></section></div>
+<footer>模拟输入 · 预设动作可作对照，提示仅由四通道读数生成。边缘受力需结合录像复核。</footer></main><script type="module">// Each pad has four vertical reactions at (+/-SPAN, +/-SPAN) in local millimetres.
+// N and mm throughout. The synthetic contact trajectory is never passed to the detector.
+const SPAN=78, RATE=200, COUNT=1000;
+const corners=[[-1,-1],[1,-1],[1,1],[-1,1]];
+const scenarios={drag:'垫内拖肘',lift:'整臂离垫',edge:'垫内靠边',slip:'肘尖越界、前臂留垫'};
+const labels={contact:'承重',lift:'疑似离垫',edge:'边缘受力'};
+function stimulus(kind, t, side) {
+  const phase=side==='A'?0:0.8;
+  let force=175+33*Math.sin(t*2.8+phase)+14*Math.sin(t*5.3+phase);
+  let x=27*Math.sin(t*1.6+phase), y=18*Math.cos(t*2.2+phase);
+  let tipOffset=0, tipHeight=0;
+  if(kind==='lift' && t>=2 && t<2.16){
+    force=0;tipHeight=24*Math.sin(Math.PI*(t-2)/0.16);
+  }
+  if(kind==='edge'||kind==='slip'){
+    const blend=Math.min(1,Math.max(0,(t-1.55)/0.45),Math.max(0,(3.5-t)/0.45));
+    x=x*(1-blend)+73*blend;
+    if(kind==='slip')tipOffset=26*blend;
+  }
+  return {force,x,y,tipX:x+tipOffset,tipY:y,tipHeight};
+}
+function channels({force,x,y},i,side) {
+  return corners.map(([sx,sy],k)=>force*(1+sx*x/SPAN)*(1+sy*y/SPAN)/4
+    +0.22*Math.sin(0.49*i+1.9*k+(side==='A'?0:1)));
+}
+function measure(values) {
+  const force=values.reduce((a,b)=>a+b,0);
+  const moment=axis=>SPAN*values.reduce((sum,n,k)=>sum+n*corners[k][axis],0)/force;
+  return force<6?{force,x:null,y:null}:{force,x:moment(0),y:moment(1)};
+}
+function replay(kind='lift',target='A'){
+  const samples=[],events=[];
+  const states={A:{last:'contact',start:0,active:null}, B:{last:'contact',start:0,active:null}};
+  for(let i=0;i<COUNT;i++){
+    const row={};
+    for(const side of ['A','B']){
+      const values=channels(stimulus(side===target?kind:'drag',i/RATE,side),i,side);
+      const m=measure(values), state=states[side];
+      const candidate=m.x===null?'lift':Math.max(Math.abs(m.x),Math.abs(m.y))>=62?'edge':'contact';
+      if(candidate!==state.last){
+        if(state.active)state.active.end=i;
+        state.last=candidate;state.start=i;state.active=null;
+      }
+      // Eight consecutive low-load samples or twenty edge samples.
+      if(candidate!=='contact' && !state.active && i-state.start+1>=(candidate==='lift'?8:20)){
+        state.active={side,kind:candidate,start:state.start,confirmed:i,end:COUNT};
+        events.push(state.active);
+      }
+      row[side]={...m,values,status:state.active?.kind??(candidate==='contact'?'contact':'pending')};
+    }
+    samples.push(row);
+  }
+  return {samples,events};
+}
+
+
+const dims={width:914,depth:660,top:1016,pad:178,foam:51};
+const pads={A:[44.5,-190],B:[-44.5,190]};
+const colors={A:'#22bcb1',B:'#e57e4f',steel:'#647985',deck:'#293d49',plate:'#a7bbbe',sensor:'#ecb754'};
+function assembly(explode=0){
+  const parts=[];
+  const box=(name,x,y,z,w,d,h,color,angle=0)=>parts.push({name,x,y,z,w,d,h,color,angle});
+  const cyl=(name,x,y,z,r,h,color)=>parts.push({name,x,y,z,r,h,color,angle:0});
+  const {width,depth,top,pad,foam}=dims;
+  for(const x of [-397,397])for(const y of [-266,266]){
+    box('leg',x,y,0,48,48,top-35,colors.steel);
+    box('foot',x,y,0,70,70,12,'#344854');
+  }
+  for(const y of [-266,266]){box('rail',0,y,top-88,794,34,53,colors.steel);box('rail',0,y,178,794,28,32,colors.steel);}
+  for(const x of [-397,397]){box('rail',x,0,top-88,34,532,53,colors.steel);box('rail',x,0,178,28,532,32,colors.steel);}
+  box('deck',0,0,top-35,width,depth,35,colors.deck);
+  box('centre line',0,0,top,848,3,0.6,'#b3c5c8');
+  for(const sign of [-1,1]){
+    cyl('grip',sign*(width/2-25.4),0,top,12.5,152,'#adb9bd');
+    box('pin pad',sign*281,sign*107,top,60,254,102,'#415565',-32);
+  }
+  for(const [side,[x,y]] of Object.entries(pads)){
+    box('fixed base '+side,x,y,top-26,182,182,4,colors.steel);
+    for(const [sx,sy] of corners){
+      cyl('load cell '+side,x+sx*SPAN,y+sy*SPAN,top-22+explode*38,8,18,colors.sensor);
+    }
+    box('floating plate '+side,x,y,top-4+explode*80,pad,pad,4,colors.plate);
+    box('elbow pad '+side,x,y,top+explode*150,pad,pad,foam,colors[side]);
+  }
+  return parts;
+}
+function cadSource(){
+  const lines=['// Smart elbow-pad table | concept assembly | dimensions in mm',
+    '// Set explode to 1 for the load path: foam, floating plate, 4 cells, fixed base.',
+    '// Recesses leave a shelf in the tabletop. Fasteners, wiring, overload stops and strength sizing are outside this model.',
+    'explode = 0;','$fn = 48;',''];
+  const base=assembly(0),spread=assembly(1);
+  for(let i=0;i<base.length;i++){
+    const p=base[i],dz=spread[i].z-p.z;
+    const rgb=[1,3,5].map(o=>(parseInt(p.color.slice(o,o+2),16)/255).toFixed(3));
+    const shape=p.r?'cylinder(h='+p.h+',r='+p.r+');':'translate(['+(-p.w/2)+','+(-p.d/2)+',0]) cube(['+[p.w,p.d,p.h]+']);';
+    lines.push('// '+p.name,'color(['+rgb+']) '+(p.name==='deck'?'difference() {':''),
+      'translate(['+p.x+','+p.y+','+p.z+(dz?' + '+dz+'*explode':'')+']) rotate([0,0,'+p.angle+']) '+shape);
+    if(p.name==='deck'){
+      for(const [x,y] of Object.values(pads))lines.push('translate(['+[x-92,y-92,dims.top-26]+']) cube([184,184,27]);');
+      lines.push('}');
+    }
+  }
+  return lines.join('\n')+'\n';
+}
+
+
+function surface(canvas){
+  const {width:w,height:h}=canvas.getBoundingClientRect(),ratio=Math.min(2,devicePixelRatio||1);
+  if(canvas.width!==Math.round(w*ratio)||canvas.height!==Math.round(h*ratio)){
+    canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);
+  }
+  const ctx=canvas.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);
+  return {ctx,w,h};
+}
+function tint(hex,k){return 'rgb('+[1,3,5].map(i=>Math.min(255,Math.round(parseInt(hex.slice(i,i+2),16)*k))).join(',')+')';}
+function solids(p){
+  const n=p.r?20:4, angle=p.angle*Math.PI/180;
+  const ring=Array.from({length:n},(_,i)=>{
+    const xy=p.r?[p.r*Math.cos(i*2*Math.PI/n),p.r*Math.sin(i*2*Math.PI/n)]:[[-p.w/2,-p.d/2],[p.w/2,-p.d/2],[p.w/2,p.d/2],[-p.w/2,p.d/2]][i];
+    const [x,y]=xy;return [p.x+x*Math.cos(angle)-y*Math.sin(angle),p.y+x*Math.sin(angle)+y*Math.cos(angle)];
+  });
+  const bottom=ring.map(q=>[...q,p.z]),top=ring.map(q=>[...q,p.z+p.h]);
+  const faces=ring.map((_,i)=>{const j=(i+1)%n;return {v:[bottom[i],bottom[j],top[j],top[i]],color:tint(p.color,.72+.12*Math.cos(i*2*Math.PI/n))};});
+  faces.push({v:top,color:p.color});return faces;
+}
+function drawScene(canvas,view,side,row,tip){
+  const {ctx,w,h}=surface(canvas),layers=view==='layers',top=view==='top';
+  const parts=assembly(layers?1:0).filter(p=>!layers||p.name.endsWith(' '+side));
+  const cos=.91,sin=Math.sqrt(1-cos*cos),pitch=top?Math.PI/2:.53;
+  function project([x,y,z]){
+    if(top)return [x,-y,z];
+    const near=sin*x-cos*y;
+    return [cos*x+sin*y,near*Math.sin(pitch)-z*Math.cos(pitch),near*Math.cos(pitch)+z*Math.sin(pitch)];
+  }
+  const meshes=parts.map(p=>({p,faces:solids(p).map(f=>({...f,v:f.v.map(project)}))}));
+  const pts=meshes.flatMap(m=>m.faces.flatMap(f=>f.v)), xs=pts.map(p=>p[0]),ys=pts.map(p=>p[1]);
+  const xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys);
+  const scale=Math.min((w-(layers?112:55))/(xmax-xmin),(h-37)/(ymax-ymin));
+  const ox=(w-(xmax+xmin)*scale)/2-(layers?24:0),oy=(h-(ymax+ymin)*scale)/2;
+  const toPixel=([x,y])=>[ox+x*scale,oy+y*scale];
+  ctx.strokeStyle='#d6e1dc';ctx.lineWidth=.65;
+  for(let x=0;x<w;x+=24){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,h);ctx.stroke();}
+  for(let y=0;y<h;y+=24){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke();}
+  const avg=f=>f.v.reduce((a,v)=>a+v[2],0)/f.v.length;
+  // Group by elevation so the tabletop occludes the frame below it.
+  const level=p=>p.name==='deck'?1:p.z>=dims.top?3:p.name==='leg'||p.name==='rail'||p.name==='foot'?0:2;
+  meshes.sort((a,b)=>level(a.p)-level(b.p)||project([a.p.x,a.p.y,a.p.z+a.p.h/2])[2]-project([b.p.x,b.p.y,b.p.z+b.p.h/2])[2]);
+  function path(v,color,stroke){
+    ctx.beginPath();v.map(toPixel).forEach(([x,y],i)=>i?ctx.lineTo(x,y):ctx.moveTo(x,y));ctx.closePath();
+    ctx.fillStyle=color;ctx.fill();if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=.55;ctx.stroke();}
+  }
+  for(const {p,faces} of meshes){
+    // Installed cells and plates sit inside the tabletop recess underneath the foam.
+    if(!layers && /fixed base|load cell|floating plate/.test(p.name))continue;
+    for(const f of faces.sort((a,b)=>avg(a)-avg(b)))path(f.v,f.color,p.r?null:'#20343a42');
+  }
+  ctx.font='600 13px system-ui';ctx.textBaseline='middle';
+  if(layers){
+    const [x,y]=pads[side];
+    for(const [z,name] of [[dims.top+176,'泡棉'],[dims.top+78,'浮动板'],[dims.top+26,'四角传感器'],[dims.top-24,'固定底座']]){
+      const [px,py]=toPixel(project([x+89,y,z]));
+      ctx.strokeStyle='#687c7c';ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(px+17,py);ctx.stroke();ctx.fillStyle='#233d42';ctx.fillText(name,px+20,py);
+    }
+  }else{
+    for(const [id,[x,y]] of Object.entries(pads)){
+      const s=id==='A'?1:-1,reading=row[id];
+      const [u,v]=toPixel(project([x-50*s,y+50*s,dims.top+dims.foam+1]));
+      ctx.fillStyle='#15343b';ctx.fillText(id,u-3,v);
+      if(id===side){
+        const [tx,ty]=toPixel(project([x+s*tip.tipX,y+s*tip.tipY,dims.top+dims.foam+tip.tipHeight+2]));
+        ctx.beginPath();ctx.arc(tx,ty,6.5,0,2*Math.PI);ctx.strokeStyle='#70367e';ctx.lineWidth=2;ctx.stroke();
+      }
+      if(reading.x===null)continue;
+      const [px,py]=toPixel(project([x+s*reading.x,y+s*reading.y,dims.top+dims.foam+2]));
+      ctx.beginPath();ctx.arc(px,py,3.8,0,2*Math.PI);ctx.fillStyle='#fff';ctx.fill();ctx.strokeStyle='#244046';ctx.lineWidth=1.2;ctx.stroke();
+    }
+  }
+}
+function drawTrace(canvas,data,index){
+  const {ctx,w,h}=surface(canvas),left=39,right=w-14,top=12,bottom=h-25;
+  const x=i=>left+(right-left)*i/(data.samples.length-1), y=n=>bottom-(bottom-top)*n/250;
+  ctx.font='11px monospace';ctx.fillStyle='#637777';
+  for(const n of [0,100,200]){ctx.fillText(String(n),5,y(n)+3);ctx.strokeStyle='#d7e1dc';ctx.beginPath();ctx.moveTo(left,y(n));ctx.lineTo(right,y(n));ctx.stroke();}
+  for(let i=0;i<=5;i++)ctx.fillText(i+'s',left+i*(right-left)/5-5,h-7);
+  for(const id of ['A','B']){
+    ctx.strokeStyle=colors[id];ctx.lineWidth=2;ctx.beginPath();
+    data.samples.forEach((r,i)=>i?ctx.lineTo(x(i),y(r[id].force)):ctx.moveTo(x(i),y(r[id].force)));ctx.stroke();
+  }
+  ctx.strokeStyle='#263e42';ctx.lineWidth=1;ctx.beginPath();ctx.moveTo(x(index),top);ctx.lineTo(x(index),bottom);ctx.stroke();
+}
+
+
+
+
+const el=id=>document.getElementById(id);
+const option=(value,name)=>new Option(name,value);
+for(const [key,name] of Object.entries(scenarios))el('scenario').add(option(key,name));
+el('scenario').value='lift';
+let data,index=420,playing=false,view='iso',start=0,animation=0;
+function download(name,body,type){
+  const url=URL.createObjectURL(new Blob([body],{type})),a=document.createElement('a');
+  a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+for(const id of ['A','B']){
+  const panel=document.createElement('div');panel.className='pad';panel.style.setProperty('--c',colors[id]);
+  panel.innerHTML='<div class="line"><span class="who">'+id+' 侧肘垫</span><span class="state"></span></div><div class="numbers"><div><div class="value"></div><div class="xy"></div></div><canvas class="mini" aria-label="受力中心位置"></canvas></div><div class="cells"></div>';
+  el('pads').append(panel);
+}
+function drawPad(panel,read,id){
+  panel.querySelector('.value').innerHTML=Math.max(0,read.force).toFixed(1)+' <span>N</span>';
+  panel.querySelector('.state').textContent=labels[read.status]??'信号确认中';
+  panel.querySelector('.xy').textContent=read.x===null?'受力中心不可估计':'X '+read.x.toFixed(0)+' / Y '+read.y.toFixed(0)+' mm';
+  panel.querySelector('.cells').innerHTML=read.values.map((n,k)=>'<span class="cell">F'+(k+1)+' '+n.toFixed(1)+'</span>').join('');
+  const {ctx,w,h}=surface(panel.querySelector('canvas')),sz=Math.min(w,h)-8;
+  ctx.translate(w/2,h/2);ctx.fillStyle='#e3ebe6';ctx.fillRect(-sz/2,-sz/2,sz,sz);
+  ctx.strokeStyle=colors[id];ctx.strokeRect(-sz/2,-sz/2,sz,sz);
+  corners.forEach(([x,y])=>{ctx.fillStyle='#6e8581';ctx.fillRect(x*SPAN*sz/178-1.5,-y*SPAN*sz/178-1.5,3,3);});
+  if(read.x!==null){
+    const x=read.x*sz/178,y=-read.y*sz/178;ctx.strokeStyle='#173b38';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-5,y);ctx.lineTo(x+5,y);ctx.moveTo(x,y-5);ctx.lineTo(x,y+5);ctx.stroke();
+  }
+}
+function paint(){
+  const row=data.samples[index];
+  el('time').value=index;el('clock').textContent=(index/RATE).toFixed(3)+' s';
+  const side=el('side').value,tip=stimulus(el('scenario').value,index/RATE,side);
+  const distance=89-Math.max(Math.abs(tip.tipX),Math.abs(tip.tipY));
+  el('truth').textContent=side+' 侧预设肘尖 · 离垫高度 '+tip.tipHeight.toFixed(1)+' mm · '+(distance<0?'越出垫边 ':'距垫边 ')+Math.abs(distance).toFixed(1)+' mm';
+  drawScene(el('scene'),view,side,row,tip);drawTrace(el('plot'),data,index);
+  ['A','B'].forEach((id,k)=>drawPad(el('pads').children[k],row[id],id));
+}
+function pause(){cancelAnimationFrame(animation);playing=false;el('play').textContent='播放';}
+function run(t){
+  if(!playing)return;
+  index=Math.min(COUNT-1,Math.floor((t-start)*RATE/1000));paint();
+  if(index===COUNT-1)pause();else animation=requestAnimationFrame(run);
+}
+el('play').onclick=()=>{
+  if(playing){pause();return;}
+  if(index===COUNT-1)index=0;
+  playing=true;start=performance.now()-index*1000/RATE;el('play').textContent='暂停';animation=requestAnimationFrame(run);
+};
+el('time').oninput=e=>{pause();index=Number(e.target.value);paint();};
+function reset(){
+  pause();data=replay(el('scenario').value,el('side').value);
+  index=data.events.length?data.events[0].confirmed:420;
+  const root=el('events');root.replaceChildren();
+  if(!data.events.length){const msg=document.createElement('p');msg.className='empty';msg.textContent='本段未触发离垫或边缘受力提示。';root.append(msg);}
+  for(const e of data.events){
+    const b=document.createElement('button');b.className='event';b.textContent=e.side+' · '+labels[e.kind]+'　'+(e.start/RATE).toFixed(3)+'–'+(e.end/RATE).toFixed(3)+' s　'+((e.end-e.start)*1000/RATE)+' ms';
+    b.title='定位到确认时刻';b.onclick=()=>{pause();index=e.confirmed;paint();};root.append(b);
+  }
+  paint();
+}
+function setView(v){
+  view=v;
+  for(const b of el('views').children)b.setAttribute('aria-pressed',String(b.dataset.view===view));
+  el('caption').textContent=view==='layers'?'动作侧肘垫分层 · 金色为四个独立测力点':view==='top'?'右手布局 · 紫圈为预设肘尖，白点为受力中心':'紫圈为预设肘尖，白点为受力中心 · 桌面 914 × 660 mm';
+  paint();
+}
+el('views').onclick=e=>{if(e.target.dataset.view)setView(e.target.dataset.view);};
+el('scenario').onchange=el('side').onchange=reset;
+el('cad').onclick=()=>download('smart-arm-table.scad',cadSource(),'text/plain');
+el('csv').onclick=()=>{
+  const keys=['F1_N','F2_N','F3_N','F4_N','sum_N','cop_x_mm','cop_y_mm','status'];
+  const rows=[['scenario','target','seconds',...['A','B'].flatMap(id=>keys.map(k=>id+'_'+k))].join(',')];
+  data.samples.forEach((row,i)=>{
+    const fields=[el('scenario').value,el('side').value,(i/RATE).toFixed(3)];
+    for(const id of ['A','B']){
+      const r=row[id];fields.push(...[...r.values,r.force,r.x,r.y].map(n=>n===null?'':n.toFixed(3)),r.status);
+    }
+    rows.push(fields.join(','));
+  });
+  download('smart-table-'+el('scenario').value+'-'+el('side').value+'.csv',rows.join('\n')+'\n','text/csv');
+};
+reset();setView('iso');new ResizeObserver(paint).observe(document.querySelector('main'));
+</script></body></html>

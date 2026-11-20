@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>传感器腕力桌 · 仿真台</title><link rel="stylesheet" href="style.css"></head>
+<body><main><header><div><small>ARM TABLE LAB</small><h1>传感器腕力桌</h1><p>双肘垫载荷与接触监测 · 数值仿真</p></div><button id="cad">下载三维 CAD</button></header>
+<section class="controls"><label>动作场景<select id="scenario"></select></label><label>动作侧<select id="side"><option>A</option><option>B</option></select></label><button id="play">播放</button><label class="time"><span>回放时间 <output id="clock"></output></span><input id="time" type="range" min="0" max="999" step="1" aria-label="回放时间"></label></section>
+<div class="columns"><section class="viewer"><div class="bar"><h2>桌体装配</h2><div id="views"><button data-view="iso" aria-pressed="true">整桌</button><button data-view="top" aria-pressed="false">俯视</button><button data-view="layers" aria-pressed="false">肘垫分层</button></div></div><canvas id="scene" aria-label="比赛桌装配与仿真载荷中心"></canvas><div class="caption" id="caption"></div></section>
+<section class="readings"><div class="bar"><h2>肘垫读数</h2><small>200 Hz</small></div><div id="pads"></div><div class="legend">四角竖向载荷（N） · 十字标记为受力中心</div></section></div>
+<div class="bottom"><section class="trace"><div class="bar"><h2>竖向合力</h2><small>牛顿 / 秒</small></div><canvas id="plot" aria-label="双方肘垫五秒合力曲线"></canvas></section><section class="log"><div class="bar"><h2>事件记录</h2><button id="csv">导出 CSV</button></div><div id="events"></div><p id="truth" class="legend"></p></section></div>
+<footer>模拟输入 · 预设动作可作对照，提示仅由四通道读数生成。边缘受力需结合录像复核。</footer></main><script type="module" src="panel.js"></script></body></html>
