@@ -1,1 +1,27 @@
-{"name":"armwrestling-biomechanics","private":true,"type":"module","scripts":{"build":"python3 build.py","test":"node --test tests/*.test.mjs"}}
+{
+  "name": "armwrestling-biomechanics",
+  "version": "0.1.0",
+  "description": "Video-locked dual-athlete 3D arm reconstruction, anatomical workbench, and WAF dual load-cell smart table simulation for armwrestling.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Atemerhan/armwrestling-biomechanics.git"
+  },
+  "keywords": [
+    "armwrestling",
+    "biomechanics",
+    "pose-estimation",
+    "3d-reconstruction",
+    "rtmo",
+    "mediapipe",
+    "openscad",
+    "load-cell",
+    "sports-analytics"
+  ],
+  "scripts": {
+    "build": "node -e \"import('node:child_process').then(c=>c.execFileSync(process.platform==='win32'?'python':'python3',['build.py'],{stdio:'inherit'}))\"",
+    "export:smart-table": "node scripts/export_smart_table.mjs",
+    "test": "node --test tests/arm-fit.test.mjs tests/project.test.mjs tests/scene.test.mjs tests/smart-table.test.mjs"
+  }
+}

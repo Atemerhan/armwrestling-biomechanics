@@ -8,4 +8,6 @@ jobs/
 backend/data/
 backend/models/
 *.armproject
+auto.json
+.pytest_cache/
 .DS_Store

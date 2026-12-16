@@ -1,5 +1,21 @@
 # Armwrestling Biomechanics Analysis Platform
-Video-locked dual-athlete reconstruction and anatomical analysis for armwrestling.
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-10b981.svg)](./LICENSE)
+[![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-339933.svg)](https://nodejs.org/)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-38bdf8.svg)](https://www.python.org/)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](./CONTRIBUTING.md)
+
+**[简体中文](./README.md) · [English](./README_EN.md) · [重建与几何边界](./docs/reconstruction.md) · [内置样片授权](./datasets/SOURCE.md) · [贡献指南](./CONTRIBUTING.md)**
+
+面向腕力运动（Armwrestling）的**视频锁定双人三维竞赛臂重建工作台**与**WAF 规格双肘垫测力传感器桌仿真套件**。
+
+| 核心模块 | 功能摘要 | 入口与源码 |
+| --- | --- | --- |
+| **视频同步三维重建工作台** | RTMO-S + MediaPipe 多人姿态检测、切镜打断与双向光流补点、骨骼/浅层肌肉解剖图谱拟合、`.armproject` 离线项目归档 | [`run.py`](./run.py) · [`frontend/`](./frontend/) · [`backend/`](./backend/) · [`anatomy/`](./anatomy/) |
+| **WAF 双肘垫传感器桌仿真** | 按 WAF 标准尺寸构建的双垫 8 路测力模型（200 Hz），实时解算合力、压力中心（CoP）、离垫与边缘受力事件，支持单文件离线 HTML 与 OpenSCAD 装配体 | [`docs/smart-table/smart-table.html`](./docs/smart-table/smart-table.html) · [`docs/smart-table/smart-arm-table.scad`](./docs/smart-table/smart-arm-table.scad) |
+| **公有领域样片与逐帧验证** | 内置 DVIDS 美国公有领域实拍对抗样片（296 帧）与独立留出集评测脚本，以及 East vs West 赛事逐帧复核记录 | [`datasets/SOURCE.md`](./datasets/SOURCE.md) · [`scripts/validate_sample.py`](./scripts/validate_sample.py) |
+
+---
 
 ## 双肘垫传感器桌仿真
 
